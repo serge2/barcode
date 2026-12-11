@@ -1,0 +1,4 @@
+[{<<"rs">>,
+  {git,"https://github.com/serge2/rs",
+       {ref,"e4c0f21a94608fa57b7d93c3af067d195f425fbe"}},
+  0}].

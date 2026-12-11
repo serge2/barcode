@@ -1,0 +1,1061 @@
+-module(bar_qrcode).
+-behaviour(barcode).
+
+% The generator of QR code symbologies
+% Based on "ГОСТ Р ИСО/МЭК 18004-2015 (ISO/IEC 18004:2015)"
+
+% The implementation is very basic:
+% Micro QR codes  - no
+% Byte mode  - yes
+% Digits mode  - no
+% Alpha-Digits mode  - no
+% Kanji mode  - no
+% Mixed mode  - no
+% Extended channel intertretations (ECI) - no
+% Structured append mode  - no
+% FNC1  - no
+
+-compile([export_all]).
+
+-export([
+         encode/2
+        ]).
+
+
+% Recovery level
+% l ~ 7%
+% m ~ 15%
+% q ~ 25%
+% h ~ 30%
+-type ecc_level() :: l | m | q | h.
+
+-type version() :: 1..40.
+-type ecc_spec() :: [{BlocksNum :: pos_integer(), TotalSize :: pos_integer(), DataSize :: pos_integer()}].
+-type version_info() :: {version(), {MaxBits :: pos_integer(), ecc_spec()}}.
+-type analysis_info() :: #{version => version(),
+                           max_bits => pos_integer(),
+                           ecc_spec => ecc_spec(),
+                           cci => pos_integer()}.
+
+-type options() :: #{
+                     ecc_level => ecc_level(),              % Default - m
+                     quiet_zone_size => non_neg_integer()   % Default - 4
+                    }.
+
+
+-define(CAPACITY,
+        [
+         %{Version, RecLevel}, {MaxDataBits, ECCBlocks=[{BlocksNum, BlockTotalSize, BlockDataSize}]}
+         {{ 1, l}, {  152, [{1, 26, 19}]}},
+         {{ 1, m}, {  128, [{1, 26, 16}]}},
+         {{ 1, q}, {  104, [{1, 26, 13}]}},
+         {{ 1, h}, {   72, [{1, 26,  9}]}},
+         {{ 2, l}, {  272, [{1, 44, 34}]}},
+         {{ 2, m}, {  224, [{1, 44, 28}]}},
+         {{ 2, q}, {  176, [{1, 44, 22}]}},
+         {{ 2, h}, {  128, [{1, 44, 16}]}},
+         {{ 3, l}, {  440, [{1, 70, 55}]}},
+         {{ 3, m}, {  352, [{1, 70, 44}]}},
+         {{ 3, q}, {  272, [{2, 35, 17}]}},
+         {{ 3, h}, {  208, [{2, 35, 13}]}},
+         {{ 4, l}, {  640, [{1, 100, 80}]}},
+         {{ 4, m}, {  512, [{2, 50, 32}]}},
+         {{ 4, q}, {  384, [{2, 50, 24}]}},
+         {{ 4, h}, {  288, [{4, 25,  9}]}},
+         {{ 5, l}, {  864, [{1, 134, 108}]}},
+         {{ 5, m}, {  688, [{2, 67, 43}]}},
+         {{ 5, q}, {  496, [{2, 33, 15}, {2, 34, 16}]}},
+         {{ 5, h}, {  368, [{2, 33, 11}, {2, 34, 12}]}},
+         {{ 6, l}, { 1088, [{2, 86, 68}]}},
+         {{ 6, m}, {  864, [{4, 43, 27}]}},
+         {{ 6, q}, {  608, [{4, 43, 19}]}},
+         {{ 6, h}, {  480, [{4, 43, 15}]}},
+         {{ 7, l}, { 1248, [{2, 98, 78}]}},
+         {{ 7, m}, {  992, [{4, 49, 31}]}},
+         {{ 7, q}, {  704, [{2, 32, 14}, {4, 33, 15}]}},
+         {{ 7, h}, {  528, [{4, 39, 13}, {1, 40, 14}]}},
+         {{ 8, l}, { 1552, [{2, 121, 97}]}},
+         {{ 8, m}, { 1232, [{2, 60, 38}, {2, 61, 39}]}},
+         {{ 8, q}, {  880, [{4, 40, 18}, {2, 41, 19}]}},
+         {{ 8, h}, {  688, [{4, 40, 14}, {2, 41, 15}]}},
+         {{ 9, l}, { 1856, [{2, 146, 116}]}},
+         {{ 9, m}, { 1456, [{3, 58, 36}, {2, 59, 37}]}},
+         {{ 9, q}, { 1056, [{4, 36, 16}, {4, 37, 17}]}},
+         {{ 9, h}, {  800, [{4, 36, 12}, {4, 37, 13}]}},
+         {{10, l}, { 2192, [{2, 86, 68}, {2, 87, 69}]}},
+         {{10, m}, { 1728, [{4, 69, 43}, {1, 70, 44}]}},
+         {{10, q}, { 1232, [{6, 43, 19}, {2, 44, 20}]}},
+         {{10, h}, {  976, [{6, 43, 15}, {2, 44, 16}]}},
+
+         {{11, l}, { 2592, [{4, 101, 81}]}},
+         {{11, m}, { 2032, [{1, 80, 50}, {4, 81, 51}]}},
+         {{11, q}, { 1440, [{4, 50, 22}, {4, 51, 23}]}},
+         {{11, h}, { 1120, [{3, 36, 12}, {8, 37, 13}]}},
+         {{12, l}, { 2960, [{2, 116, 92}, {2, 117, 93}]}},
+         {{12, m}, { 2320, [{6, 58, 36}, {2, 59, 37}]}},
+         {{12, q}, { 1648, [{4, 46, 20}, {6, 47, 21}]}},
+         {{12, h}, { 1264, [{7, 42, 14}, {4, 43, 15}]}},
+         {{13, l}, { 3424, [{4, 133, 107}]}},
+         {{13, m}, { 2672, [{8, 59, 37}, {1, 60, 38}]}},
+         {{13, q}, { 1952, [{8, 44, 20}, {4, 45, 21}]}},
+         {{13, h}, { 1440, [{12, 33, 11}, {4, 34, 12}]}},
+         {{14, l}, { 3688, [{3, 145, 115}, {1, 146, 116}]}},
+         {{14, m}, { 2920, [{4, 64, 40}, {5, 65, 41}]}},
+         {{14, q}, { 2088, [{11, 36, 16}, {5, 37, 17}]}},
+         {{14, h}, { 1576, [{11, 36, 12}, {5, 37, 13}]}},
+         {{15, l}, { 4184, [{5, 109, 87}, {1, 110, 88}]}},
+         {{15, m}, { 3320, [{5, 65, 41}, {5, 66, 42}]}},
+         {{15, q}, { 2360, [{5, 54, 24}, {7, 55, 25}]}},
+         {{15, h}, { 1784, [{11, 36, 12}, {7, 37, 13}]}},
+         {{16, l}, { 4712, [{5, 122, 98}, {1, 123, 99}]}},
+         {{16, m}, { 3624, [{7, 73, 45}, {3, 74, 46}]}},
+         {{16, q}, { 2600, [{15, 43, 19}, {2, 44, 20}]}},
+         {{16, h}, { 2024, [{3, 45, 15}, {13, 46, 16}]}},
+         {{17, l}, { 5176, [{1, 135, 107}, {5, 136, 108}]}},
+         {{17, m}, { 4056, [{10, 74, 46}, {1, 75, 47}]}},
+         {{17, q}, { 2936, [{1, 50, 22}, {15, 51, 23}]}},
+         {{17, h}, { 2264, [{2, 42, 14}, {17, 43, 15}]}},
+         {{18, l}, { 5768, [{5, 150, 120}, {1, 151, 121}]}},
+         {{18, m}, { 4504, [{9, 69, 43}, {4, 70, 44}]}},
+         {{18, q}, { 3176, [{17, 50, 22}, {1, 51, 23}]}},
+         {{18, h}, { 2504, [{2, 42, 14}, {19, 43, 15}]}},
+         {{19, l}, { 6360, [{3, 141, 113}, {4, 142, 114}]}},
+         {{19, m}, { 5016, [{3, 70, 44}, {11, 71, 45}]}},
+         {{19, q}, { 3560, [{17, 47, 21}, {4, 48, 22}]}},
+         {{19, h}, { 2728, [{9, 39, 13}, {16, 40, 14}]}},
+         {{20, l}, { 6888, [{3, 135, 107}, {5, 136, 108}]}},
+         {{20, m}, { 5352, [{3, 67, 41}, {13, 68, 42}]}},
+         {{20, q}, { 3880, [{15, 54, 24}, {5, 55, 25}]}},
+         {{20, h}, { 3080, [{15, 43, 15}, {10, 44, 16}]}},
+         {{21, l}, { 7456, [{4, 144, 116}, {4, 145, 117}]}},
+         {{21, m}, { 5712, [{17, 68, 42}]}},
+         {{21, q}, { 4096, [{17, 50, 22}, {6, 51, 23}]}},
+         {{21, h}, { 3248, [{19, 46, 16}, {6, 47, 17}]}},
+         {{22, l}, { 8048, [{2, 139, 111}, {7, 140, 112}]}},
+         {{22, m}, { 6256, [{17, 74, 46}]}},
+         {{22, q}, { 4544, [{7, 54, 24}, {16, 55, 25}]}},
+         {{22, h}, { 3536, [{34, 37, 13}]}},
+         {{23, l}, { 8752, [{4, 151, 121}, {5, 152, 122}]}},
+         {{23, m}, { 6880, [{4, 75, 47}, {14, 76, 48}]}},
+         {{23, q}, { 4912, [{11, 54, 24}, {14, 55, 25}]}},
+         {{23, h}, { 3712, [{16, 45, 15}, {14, 46, 16}]}},
+         {{24, l}, { 9392, [{6, 147, 117}, {4, 148, 118}]}},
+         {{24, m}, { 7312, [{6, 73, 45}, {14, 74, 46}]}},
+         {{24, q}, { 5312, [{11, 54, 24}, {16, 55, 25}]}},
+         {{24, h}, { 4112, [{30, 46, 16}, {2, 47, 17}]}},
+         {{25, l}, {10208, [{8, 132, 106}, {4, 133, 107}]}},
+         {{25, m}, { 8000, [{8, 75, 47}, {13, 76, 48}]}},
+         {{25, q}, { 5744, [{7, 54, 24}, {22, 55, 25}]}},
+         {{25, h}, { 4304, [{22, 45, 15}, {13, 46, 16}]}},
+         {{26, l}, {10960, [{10, 142, 114}, {2, 143, 115}]}},
+         {{26, m}, { 8496, [{19, 74, 46}, {4, 75, 47}]}},
+         {{26, q}, { 6032, [{28, 50, 22}, {6, 51, 23}]}},
+         {{26, h}, { 4768, [{33, 46, 16}, {4, 47, 17}]}},
+         {{27, l}, {11744, [{8, 152, 122}, {4, 153, 123}]}},
+         {{27, m}, { 9024, [{22, 73, 45}, {3, 74, 46}]}},
+         {{27, q}, { 6464, [{8, 53, 23}, {26, 54, 24}]}},
+         {{27, h}, { 5024, [{12, 45, 15}, {28, 46, 16}]}},
+
+         {{28, l}, {12248, [{3, 147, 117}, {10, 148, 118}]}},
+         {{28, m}, { 9544, [{3, 73, 45}, {23, 74, 46}]}},
+         {{28, q}, { 6968, [{4, 54, 24}, {31, 55, 25}]}},
+         {{28, h}, { 5288, [{11, 45, 15}, {31, 46, 16}]}},
+         {{29, l}, {13048, [{7, 146, 116}, {7, 147, 117}]}},
+         {{29, m}, {10136, [{21, 73, 45}, {7, 74, 46}]}},
+         {{29, q}, { 7288, [{1, 53, 23}, {37, 54, 24}]}},
+         {{29, h}, { 5608, [{19, 45, 15}, {26, 46, 16}]}},
+         {{30, l}, {13880, [{5, 145, 115}, {10, 146, 116}]}},
+         {{30, m}, {10984, [{19, 75, 47}, {10, 76, 48}]}},
+         {{30, q}, { 7880, [{15, 54, 24}, {25, 55, 25}]}},
+         {{30, h}, { 5960, [{23, 45, 15}, {25, 46, 16}]}},
+         {{31, l}, {14744, [{13, 145, 115}, {3, 146, 116}]}},
+         {{31, m}, {11640, [{2, 74, 46}, {29, 75, 47}]}},
+         {{31, q}, { 8264, [{42, 54, 24}, {1, 55, 25}]}},
+         {{31, h}, { 6344, [{23, 45, 15}, {28, 46, 16}]}},
+         {{32, l}, {15640, [{17, 145, 115}]}},
+         {{32, m}, {12328, [{10, 74, 46}, {23, 75, 47}]}},
+         {{32, q}, { 8920, [{10, 54, 24}, {35, 55, 25}]}},
+         {{32, h}, { 6760, [{19, 45, 15}, {35, 46, 16}]}},
+         {{33, l}, {16568, [{17, 145, 115}, {1, 146, 116}]}},
+         {{33, m}, {13048, [{14, 74, 46}, {21, 75, 47}]}},
+         {{33, q}, { 9368, [{29, 54, 24}, {19, 55, 25}]}},
+         {{33, h}, { 7208, [{11, 45, 15}, {46, 46, 16}]}},
+         {{34, l}, {17528, [{13, 145, 115}, {6, 146, 116}]}},
+         {{34, m}, {13800, [{14, 74, 46}, {23, 75, 47}]}},
+         {{34, q}, { 9848, [{44, 54, 24}, {7, 55, 25}]}},
+         {{34, h}, { 7688, [{59, 46, 16}, {1, 47, 17}]}},
+         {{35, l}, {18448, [{12, 151, 121}, {7, 152, 122}]}},
+         {{35, m}, {14496, [{12, 75, 47}, {26, 76, 48}]}},
+         {{35, q}, {10288, [{39, 54, 24}, {14, 55, 25}]}},
+         {{35, h}, { 7888, [{22, 45, 15}, {41, 46, 16}]}},
+         {{36, l}, {19472, [{6, 151, 121}, {14, 152, 122}]}},
+         {{36, m}, {15312, [{6, 75, 47}, {34, 76, 48}]}},
+         {{36, q}, {10832, [{46, 54, 24}, {10, 55, 25}]}},
+         {{36, h}, { 8432, [{2, 45, 15}, {64, 46, 16}]}},
+         {{37, l}, {20528, [{17, 152, 122}, {4, 153, 123}]}},
+         {{37, m}, {15936, [{29, 74, 46}, {14, 75, 47}]}},
+         {{37, q}, {11408, [{49, 54, 24}, {10, 55, 25}]}},
+         {{37, h}, { 8768, [{24, 45, 15}, {46, 46, 16}]}},
+         {{38, l}, {21616, [{4, 152, 122}, {18, 153, 123}]}},
+         {{38, m}, {16816, [{13, 74, 46}, {32, 75, 47}]}},
+         {{38, q}, {12016, [{48, 54, 24}, {14, 55, 25}]}},
+         {{38, h}, { 9136, [{42, 45, 15}, {32, 46, 16}]}},
+         {{39, l}, {22496, [{20, 147, 117}, {4, 148, 118}]}},
+         {{39, m}, {17728, [{40, 75, 47}, {7, 76, 48}]}},
+         {{39, q}, {12656, [{43, 54, 24}, {22, 55, 25}]}},
+         {{39, h}, { 9776, [{10, 45, 15}, {67, 46, 16}]}},
+         {{40, l}, {23648, [{19, 148, 118}, {6, 149, 119}]}},
+         {{40, m}, {18672, [{18, 75, 47}, {31, 76, 48}]}},
+         {{40, q}, {13328, [{34, 54, 24}, {34, 55, 25}]}},
+         {{40, h}, {10208, [{20, 45, 15}, {61, 46, 16}]}}
+        ]).
+
+
+% Characters Count Indicator
+-define(CCI_SIZE,
+        [
+         % StartLevel, FinishLevel, Digit, AlphaNum, Byte, Kanji
+         {1, 9, 10,  9,  8,  8},         % Version 1-9
+         {10, 27, 12, 11, 16, 10},       % Version 10-27
+         {28, 40, 14, 13, 16, 12}        % Version 28-40
+        ]).
+
+% Mode Indicator (Table 2)
+-define(MI_ECI,                   <<2#0111:4>>).
+-define(MI_DIGIT,                 <<2#0001:4>>).
+-define(MI_ALPHANUMERIC,          <<2#0010:4>>).
+-define(MI_STRUCTURED_APPEND,     <<2#0011:4>>).
+-define(MI_BYTE,                  <<2#0100:4>>).
+-define(MI_KANJI,                 <<2#1000:4>>).
+-define(MI_FNC1_FIRST_POSITION,   <<2#0101:4>>).
+-define(MI_FNC1_SECOND_POSITION,  <<2#1001:4>>).
+-define(MI_TERMINATOR,            <<2#0000:4>>).
+
+
+-define(ALIGNMENT_BLOCKS,
+        [                                % Version
+         [],                             %  1
+         [6, 18],                        %  2
+         [6, 22],                        %  3
+         [6, 26],                        %  4
+         [6, 30],                        %  5
+         [6, 34],                        %  6
+         [6, 22, 38],                    %  7
+         [6, 24, 42],                    %  8
+         [6, 26, 46],                    %  9
+         [6, 28, 50],                    % 10
+         [6, 30, 54],                    % 11
+         [6, 32, 58],                    % 12
+         [6, 34, 62],                    % 13
+         [6, 26, 46, 66],                % 14
+         [6, 26, 48, 70],                % 15
+         [6, 26, 50, 74],                % 16
+         [6, 30, 54, 78],                % 17
+         [6, 30, 56, 82],                % 18
+         [6, 30, 58, 86],                % 19
+         [6, 34, 62, 90],                % 20
+         [6, 28, 50, 72, 94],            % 21
+         [6, 26, 50, 74, 98],            % 22
+         [6, 30, 54, 78, 102],           % 23
+         [6, 28, 54, 80, 106],           % 24
+         [6, 32, 58, 84, 110],           % 25
+         [6, 30, 58, 86, 114],           % 26
+         [6, 34, 62, 90, 118],           % 27
+         [6, 26, 50, 74, 98, 122],       % 28
+         [6, 50, 54, 78, 102, 126],      % 29
+         [6, 26, 52, 78, 104, 130],      % 30
+         [6, 30, 56, 82, 108, 134],      % 31
+         [6, 34, 60, 86, 112, 138],      % 32
+         [6, 30, 58, 86, 114, 142],      % 33
+         [6, 34, 62, 90, 118, 146],      % 34
+         [6, 30, 54, 78, 102, 126, 150], % 35
+         [6, 24, 50, 76, 102, 128, 154], % 36
+         [6, 28, 54, 80, 106, 132, 158], % 37
+         [6, 32, 58, 84, 110, 136, 162], % 38
+         [6, 26, 54, 82, 110, 138, 166], % 39
+         [6, 30, 58, 86, 114, 142, 170]  % 40
+        ]).
+
+% From the Table 1
+-define(REMAINDER_BITS,
+    [          %  Version 
+        0,     %  1
+        7,     %  2
+        7,     %  3
+        7,     %  4
+        7,     %  5
+        7,     %  6
+        0,     %  7
+        0,     %  8
+        0,     %  9
+        0,     % 10
+        0,     % 11
+        0,     % 12
+        0,     % 13
+        3,     % 14
+        3,     % 15
+        3,     % 16
+        3,     % 17
+        3,     % 18
+        3,     % 19
+        3,     % 20
+        4,     % 21
+        4,     % 22
+        4,     % 23
+        4,     % 24
+        4,     % 25
+        4,     % 26
+        4,     % 27
+        3,     % 28
+        3,     % 29
+        3,     % 30
+        3,     % 31
+        3,     % 32
+        3,     % 33
+        3,     % 34
+        0,     % 35
+        0,     % 36
+        0,     % 37
+        0,     % 38
+        0,     % 39
+        0      % 40
+    ]).
+
+-define(PAD_0, 2#11101100).
+-define(PAD_1, 2#00010001).
+
+
+-define(PENALTY_RULE_1, 3).
+-define(PENALTY_RULE_2, 3).
+-define(PENALTY_RULE_3, 40).
+-define(PENALTY_RULE_4, 10).
+
+-define(FINDER_BITS, <<6240274796270654599595212063015969838585429452563217548030:192>>).
+
+-define(VERSION_INFO_POLY, 2#0001_1111_0010_0101).
+-define(FORMAT_INFO_POLY,  2#0000_0101_0011_0111).
+-define(FORMAT_INFO_MASK,  2#0101_0100_0001_0010).
+
+% Max data in bytes. Chapter 6.1.e.2
+-define(MAX_BYTES_PER_CODE, 2953).
+
+
+-spec encode(Text, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
+  Text :: binary(), Options :: options(), Width::pos_integer(),
+  Height :: pos_integer(), BarCodeBitmap :: bitstring().
+encode(Data, Options) ->
+    EccLevel = maps:get(ecc_level, Options, m),
+    #{version := Version, max_bits := MaxBits, ecc_spec := EccSpec, cci := CCI
+     } = _Params = analyze_data(Data, EccLevel),
+%    io:format("Params:~p~n", [_Params]),
+    Bitstream = encode_data(Data, CCI, MaxBits),
+    BlocksWithECC = generate_ecc_blocks(MaxBits, EccSpec, Bitstream),
+    Codewords = merge_blocks(BlocksWithECC),
+%    io:format("Codewords: ~p~n", [Codewords]),
+    Dim = dim(Version),
+    AlignmentCoords = alignment_patterns(Version),
+    Remainder = get_remainder(Version),
+    Matrix = embed_data(Dim, AlignmentCoords, Remainder, Codewords),
+%    io:format("Matrix: ~p~n", [Matrix]),
+    MaskedMatrices = generate_masks(Dim, Matrix),
+    Candidates = [overlay_static(Dim, AlignmentCoords, M) || M <- MaskedMatrices],
+    {MaskType, SelectedMatrix} = choose_matrix(Candidates),
+    FMT = format_info_bits(EccLevel, MaskType),
+    VSN = version_info_bits(Version),
+    QuietZoneSize = maps:get(quiet_zone_size, Options, 4),
+    QRCode = finalize(Dim, FMT, VSN, QuietZoneSize, SelectedMatrix),
+    Size = Dim + QuietZoneSize * 2,
+    {Size, Size, QRCode}.
+
+
+-spec analyze_data(Data, EccLevel) -> AnalysisInfo | no_return() when
+    Data :: binary(), EccLevel :: ecc_level(), AnalysisInfo :: analysis_info().
+analyze_data(Data, EccLevel) ->
+    DataSize = bit_size(Data),
+    try
+        lists:foreach(fun({StartVersion, FinishVersion, _D, _AN, B, _K}) ->
+                            TotalBits = 4 + B + DataSize,
+                            case find_version(StartVersion, FinishVersion, EccLevel, TotalBits) of
+                                {Version, {MaxBits, EccSpec}} ->
+                                    throw(#{version => Version, max_bits => MaxBits,
+                                            ecc_spec => EccSpec, cci => B});
+                                error -> ignore
+                            end
+                      end, ?CCI_SIZE),
+        error(too_mach_data)
+    catch
+        AnalysisInfo -> AnalysisInfo
+    end.
+
+
+-spec find_version(StartVersion, FinishVersion, EccLevel, TotalBits) -> VersionInfo | error when
+    StartVersion :: version(), FinishVersion :: version(), EccLevel :: ecc_level(),
+    TotalBits :: non_neg_integer(), VersionInfo :: version_info().
+find_version(StartVersion, FinishVersion, EccLevel, TotalBits) ->
+    try
+        lists:foreach(fun(Version) ->
+                          {_, {MaxBits, EccSpec}} = lists:keyfind({Version, EccLevel}, 1, ?CAPACITY),
+                          TotalBits =< MaxBits andalso throw({Version, {MaxBits, EccSpec}})
+                      end, lists:seq(StartVersion, FinishVersion)),
+        error
+    catch
+        VersionInfo -> VersionInfo
+    end.
+
+
+-spec encode_data(Data, CCI, MaxBits) -> EncodedData when
+    Data :: binary(), CCI :: pos_integer(), MaxBits :: pos_integer(),
+    EncodedData :: bitstring().
+encode_data(Data, CCI, MaxBits) ->
+    % Only Bytes mode is supported
+    Size = byte_size(Data),
+    Block = <<?MI_BYTE/bitstring, Size:CCI, Data/binary>>,
+    BlockBits = bit_size(Block),
+    TerminatorSize = min(4, MaxBits - BlockBits),
+    << Block/bitstring, 0:TerminatorSize >>.
+
+
+-spec get_remainder(version()) -> 0 | 3 | 4 |7.
+get_remainder(Version) ->
+    lists:nth(Version, ?REMAINDER_BITS).
+
+
+%%
+generate_ecc_blocks(TotalSizeBits, EccSpec, Bin) ->
+    Bin0 = pad_data(Bin, TotalSizeBits div 8),
+    generate_ecc(Bin0, EccSpec, []).
+
+
+pad_data(Bin, TotalSize) ->
+    DataSize = byte_size(Bin),
+    PaddingSize = TotalSize - DataSize,
+    Padding = binary:copy(<<?PAD_0, ?PAD_1>>, PaddingSize bsr 1),
+    case PaddingSize band 1 of
+        0 -> <<Bin/binary, Padding/binary>>;
+        1 -> <<Bin/binary, Padding/binary, ?PAD_0>>
+    end.
+
+
+generate_ecc(Bin, [{C, L, D}|T], Acc) ->
+    {Result, Bin0} = generate_ecc0(Bin, C, L, D, []),
+    generate_ecc(Bin0, T, [Result|Acc]);
+generate_ecc(<<>>, [], Acc) ->
+    lists:flatten(lists:reverse(Acc)).
+
+
+generate_ecc0(Bin, Count, TotalLength, BlockLength, Acc) when byte_size(Bin) >= BlockLength, Count > 0 ->
+    <<Block:BlockLength/binary, Bin0/binary>> = Bin,
+    EC = rs:parity(Block, TotalLength - BlockLength),
+    generate_ecc0(Bin0, Count - 1, TotalLength, BlockLength, [{Block, EC}|Acc]);
+generate_ecc0(Bin, 0, _, _, Acc) ->
+    {lists:reverse(Acc), Bin}.
+
+
+
+%%
+bch_code(Byte, Poly) ->
+    MSB = msb(Poly),
+    Byte0 = Byte bsl (MSB - 1),
+    bch_code(Byte0, Poly, MSB).
+
+
+%%
+embed_data(Dim, AlignmentCoords, Remainder, Codewords) ->
+    FlippedTemplate = flip(template(Dim, AlignmentCoords)),
+    FlippedMatrix = embed_data(FlippedTemplate, <<Codewords/binary, 0:Remainder>>, []),
+    flip(FlippedMatrix).
+
+%
+flip(L) ->
+	flip(L, []).
+flip([[]|T], Acc) ->
+	[[] || [] <- T], % guard check
+	[lists:reverse(L) || L <- Acc];
+flip(L, Acc) ->
+	Heads = [H || [H|_] <- L],
+	Tails = [T || [_|T] <- L],
+	flip(Tails, [Heads|Acc]).
+
+%% 
+template(Dim, AC) ->
+	template(1, Dim, AC, []).
+%
+template(Y, Max, AC, Acc) when Y =< Max->
+	Row = template_row(1, Y, Max, AC, []),
+	template(Y + 1, Max, AC, [Row|Acc]);
+template(_, _, _, Acc) ->
+	lists:reverse(Acc).
+%
+template_row(X, Y, Max, AC, Acc) when X =< Max ->
+	Ref = template_ref(X, Y, Max, AC),
+	template_row(X + 1, Y, Max, AC, [Ref|Acc]);
+template_row(_, _, _, _, Acc) ->
+	lists:reverse(Acc).
+%	
+template_ref(X, Y, Max, _AC) 
+		when (X =< 8 andalso Y =< 8)
+		orelse (X =< 8 andalso Y > Max - 8)
+		orelse (X > Max - 8 andalso Y =< 8) ->
+	f;
+template_ref(X, Y, Max, _AC) 
+		when (X =:= 9 andalso Y =/= 7 andalso (Y =< 9 orelse Max - Y =< 7))
+		orelse (Y =:= 9 andalso X =/= 7 andalso (X =< 9 orelse Max - X =< 7)) ->
+	m;
+template_ref(X, Y, Max, _AC) 
+		when Max >= 45 
+		andalso ((X < 7 andalso Max - Y =< 10) 
+		orelse (Max - X =< 10 andalso Y < 7)) ->
+	v;
+template_ref(X, Y, _Max, AC) ->
+	case is_alignment_bit(X, Y, AC) of
+	true -> 
+		a;
+	false ->
+		template_ref0(X, Y)
+	end.
+%
+template_ref0(X, Y)
+		when X =:= 7 
+		orelse Y =:= 7 ->
+	t;
+template_ref0(_, _) ->
+	d.
+
+%%
+is_alignment_bit(X, Y, [{Xa, Ya}|_]) 
+		when (X >= Xa - 2 
+		andalso X =< Xa + 2 
+		andalso Y >= Ya - 2 
+		andalso Y =< Ya + 2) ->
+	true;
+is_alignment_bit(X, Y, [_|T]) ->
+	is_alignment_bit(X, Y, T);
+is_alignment_bit(_X, _Y, []) ->
+	false.
+
+
+% deal with row 7 exceptional case
+embed_data([HA, HB, H, HC, HD|T], Codewords, Acc) when length(T) =:= 4 -> % skip row 7
+	{HA0, HB0, Codewords0} = embed_data(HA, HB, Codewords, [], []),
+	{HC0, HD0, Codewords1} = embed_data_reversed(HC, HD, Codewords0),
+	embed_data(T, Codewords1, [HD0, HC0, H, HB0, HA0|Acc]);
+% normal case
+embed_data([HA, HB, HC, HD|T], Codewords, Acc) ->
+	{HA0, HB0, Codewords0} = embed_data(HA, HB, Codewords, [], []),
+	{HC0, HD0, Codewords1} = embed_data_reversed(HC, HD, Codewords0),
+	embed_data(T, Codewords1, [HD0, HC0, HB0, HA0|Acc]);
+embed_data([], <<>>, Acc) ->
+	lists:reverse(Acc).
+
+embed_data([d|T0], [d|T1], <<A:1, B:1, Codewords/bits>>, StreamA, StreamB) ->
+	embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
+embed_data([d|T0], [B|T1], <<A:1, Codewords/bits>>, StreamA, StreamB) ->
+	embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
+embed_data([A|T0], [d|T1], <<B:1, Codewords/bits>>, StreamA, StreamB) ->
+	embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
+embed_data([A|T0], [B|T1], Codewords, StreamA, StreamB) ->
+	embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
+embed_data([], [], Codewords, StreamA, StreamB) ->
+	{lists:reverse(StreamA), lists:reverse(StreamB), Codewords}.
+
+embed_data_reversed(A, B, Codewords) ->
+	{A0, B0, Codewords0} = embed_data(lists:reverse(A), lists:reverse(B), Codewords, [], []),
+	{lists:reverse(A0), lists:reverse(B0), Codewords0}.
+
+
+
+
+%% Generates all eight masked versions of the bit matrix
+generate_masks(Dim, Matrix) ->
+    Masks = [generate_mask(Dim, MaskType) || MaskType <- lists:seq(0, 7)],
+    [apply_mask(Matrix, Mask, []) || Mask <- Masks].
+
+generate_mask(Max, MaskType) ->
+    Sequence = lists:seq(0, Max - 1),
+    [generate_mask(Sequence, Y, MaskType) || Y <- Sequence].
+
+generate_mask(Sequence, Y, MaskType) ->
+    [mask(MaskType, X, Y) || X <- Sequence].
+
+
+apply_mask([H|T], [H0|T0], Acc) ->
+    Row = apply_mask0(H, H0, []),
+    apply_mask(T, T0, [Row|Acc]);
+apply_mask([], [], Acc) ->
+    lists:reverse(Acc).
+
+apply_mask0([H|T], [H0|T0], Acc) when is_integer(H) ->
+    apply_mask0(T, T0, [H bxor H0|Acc]);
+apply_mask0([H|T], [_|T0], Acc) ->
+    apply_mask0(T, T0, [H|Acc]);
+apply_mask0([], [], Acc) ->
+    lists:reverse(Acc).
+
+
+
+
+%% Internal
+
+%
+bch_code(Byte, Poly, MSB) ->
+    case msb(Byte) >= MSB of
+        true ->
+            Byte0 = Byte bxor (Poly bsl (msb(Byte) - MSB)),
+            bch_code(Byte0, Poly, MSB);
+        false ->
+            Byte
+    end.
+
+%% Most Significant Bit
+msb(0) -> 0;
+msb(Byte) -> msb(Byte, 0).
+
+msb(0, Count) -> Count;
+msb(Byte, Count) -> msb(Byte bsr 1, Count + 1).
+
+
+
+
+merge_blocks(BlocksWithECC) ->
+    {DataBlocks, ECCBlocks} = lists:unzip(BlocksWithECC),
+    Data = transp_blocks(DataBlocks),
+    ECC = transp_blocks(ECCBlocks),
+    <<Data/binary, ECC/binary>>.
+
+transp_blocks(Blocks) ->
+    {Rest, Row} =
+        lists:foldl(fun(<<B>>, {BlocksAcc, RowAcc}) ->
+                           {BlocksAcc, <<RowAcc/binary, B>>};
+                       (<<B, Rest/binary>>, {BlocksAcc, RowAcc}) ->
+                           {[Rest | BlocksAcc], <<RowAcc/binary, B>>}
+                    end, {[], <<>>}, Blocks),
+    if Rest == [] -> Row;
+       true -> <<Row/binary, (transp_blocks(lists:reverse(Rest)))/binary >>
+    end.
+
+
+
+
+-spec mask(MaskType :: 0..7, Row :: non_neg_integer(), Col :: non_neg_integer()) -> 0 | 1.
+mask(MaskType, Row, Col) ->
+    M = mask1(MaskType, Row, Col),
+    if M -> 1; true -> 0 end.
+
+-spec mask1(MaskType :: 0..7, Row :: non_neg_integer(), Col :: non_neg_integer()) -> boolean().
+mask1(2#000, Row, Col) -> ((Row + Col) rem 2) == 0;
+mask1(2#001, Row, _Col) -> (Row rem 2) == 0;
+mask1(2#010, _Row, Col) -> (Col rem 3) == 0;
+mask1(2#011, Row, Col) -> ((Row + Col) rem 3) == 0;
+mask1(2#100, Row, Col) -> ((Row div 2 + Col div 3) rem 2) == 0;
+mask1(2#101, Row, Col) -> ((Row * Col) rem 2 + (Row * Col) rem 3) == 0;
+mask1(2#110, Row, Col) -> (((Row * Col) rem 2 + (Row * Col) rem 3) rem 2) == 0;
+mask1(2#111, Row, Col) -> (((Row + Col) rem 2 + (Row * Col) rem 3) rem 2) == 0.
+
+
+dim(Version) ->
+    17 + Version * 4.
+
+
+version_info_bits(Version) when Version < 7 ->
+    <<>>;
+version_info_bits(Version) when Version =< 40 ->
+    BCH = bch_code(Version, ?VERSION_INFO_POLY),
+    <<Version:6, BCH:12>>.
+
+format_info_bits(EccLevel, MaskType) ->
+    Info = (ecc(EccLevel) bsl 3) bor MaskType,
+    BCH = bch_code(Info, ?FORMAT_INFO_POLY),
+    InfoWithEcc = (Info bsl 10) bor BCH,
+    Value = InfoWithEcc bxor ?FORMAT_INFO_MASK,
+    <<Value:15>>.
+
+%% Table 12. Error correction level indicators
+ecc(l) -> 2#01;
+ecc(m) -> 2#00;
+ecc(q) -> 2#11;
+ecc(h) -> 2#10.
+
+alignment_patterns(Version) ->
+    D = dim(Version),
+    L = lists:nth(Version, ?ALIGNMENT_BLOCKS),
+    L0 = [{X + 1, Y + 1} || X <- L, Y <- L],
+    L1 = [{X, Y} || {X, Y} <- L0, isnt_finder_region(D, X, Y)],
+    % Change the natural sort order so that rows have greater weight than columns
+    F = fun
+           ({X1, Y}, {X2, Y}) -> X1 =< X2;
+           ({_, Y1}, {_, Y2}) -> Y1 < Y2
+        end,
+    lists:sort(F, L1).
+
+% TODO Уточнить проверку координат
+isnt_finder_region(D, X, Y) ->
+    not (
+           (X =< 10 andalso Y =< 10)
+    orelse (X =< 10 andalso Y >= D - 10)
+    orelse (X >= D - 10 andalso Y =< 10)
+    ).
+
+
+%%
+overlay_static(Dim, AC, Matrix) ->
+    F = finder_bits(),
+    T = timing_bits(Dim, AC),
+    A = alignment_bits(AC),
+    overlay_static(Matrix, F, T, A, []).
+
+
+%
+overlay_static([H|L], F, T, A, Acc) ->
+	{F0, T0, A0, Row} = overlay0(H, F, T, A, []),
+	overlay_static(L, F0, T0, A0, [Row|Acc]);
+overlay_static([], <<>>, <<>>, <<>>, Acc) ->
+	lists:reverse(Acc).
+%
+overlay0([f|L], <<F0:1, F/bits>>, T, A, Acc) ->
+	overlay0(L, F, T, A, [F0|Acc]);	
+overlay0([t|L], F, <<T0:1, T/bits>>, A, Acc) ->
+	overlay0(L, F, T, A, [T0|Acc]);
+overlay0([a|L], F, T, <<A0:1, A/bits>>, Acc) ->
+	overlay0(L, F, T, A, [A0|Acc]);
+overlay0([H|L], F, T, A, Acc) ->
+	overlay0(L, F, T, A, [H|Acc]);
+overlay0([], F, T, A, Acc) ->
+	{F, T, A, lists:reverse(Acc)}.
+
+%%
+finder_bits() ->
+	?FINDER_BITS.
+%%	
+alignment_bits(AC) ->
+	Repeats = composite_ac(AC, []),
+	alignment_bits(Repeats, <<>>).
+alignment_bits([H|T], Acc) ->
+	Bits0 = bits_duplicate(<<31:5>>, H),
+	Bits1 = bits_duplicate(<<17:5>>, H),
+	Bits2 = bits_duplicate(<<21:5>>, H),
+	Bits = bits_append([Bits0, Bits1, Bits2, Bits1, Bits0]),
+	alignment_bits(T, <<Acc/bits, Bits/bits>>);
+alignment_bits([], Acc) ->
+	Acc.
+%
+composite_ac([{_, Row}|T], Acc) ->
+	N = 1 + length([{X, Y} || {X, Y} <- T, Y =:= Row]),
+	T0 = [{X, Y} || {X, Y} <- T, Y =/= Row],
+	composite_ac(T0, [N|Acc]);
+composite_ac([], Acc) ->
+	lists:reverse(Acc).
+
+%%
+timing_bits(Dim, AC) ->
+	Length = Dim - 16,
+	% alignment pattern start coordinates, to trigger bit skipping
+	TH = timing_bits(1, Length, [X - 8 - 2 || {X, 7} <- AC], <<>>),
+	TV = timing_bits(1, Length, [Y - 8 - 2 || {7, Y} <- AC], <<>>),
+	<<TH/bits, TV/bits>>.
+%
+timing_bits(N, Max, A, Acc) when N =< Max ->
+	case lists:member(N, A) of
+	true -> % skip the alignment pattern
+		timing_bits(N + 5, Max, A, Acc);
+	false ->
+		Bit = N band 1,
+		timing_bits(N + 1, Max, A, <<Acc/bits, Bit:1>>)
+	end;
+timing_bits(_, _, _, Acc) ->
+	Acc.
+
+
+
+
+%%
+finalize(Dim, FMT, VSN, QZ, Matrix) ->
+    M = format_bits(FMT),
+    V = version_bits(VSN),
+    FinalMatrix = overlay_format(Matrix, M, V, []),
+    QBitLength = (Dim + QZ * 2) * QZ,
+    Q = <<0:QBitLength>>,
+    Bin = encode_bits(FinalMatrix, QZ, Q),
+    <<Bin/bits, Q/bits>>.
+
+%%
+format_bits(Bin) ->
+	<<A:7, C:1, E:7>> = bits_reverse(Bin),
+	<<B:8, D:7>> = Bin,
+	<<A:7, B:8, C:1, D:7, 1:1, E:7>>.
+
+%%
+version_bits(Bin) ->
+	VTop = bits_reverse(Bin),
+	VLeft = version_bits(VTop, []),
+	<<VTop/bits, VLeft/bits>>.
+%
+version_bits(<<X:3/bits, Bin/bits>>, Acc) ->
+	version_bits(Bin, [X|Acc]);
+version_bits(<<>>, Acc) ->
+	version_bits(lists:reverse(Acc), <<>>, <<>>, <<>>).
+%
+version_bits([<<A:1, B:1, C:1>>|T], RowA, RowB, RowC) ->
+	version_bits(T, <<RowA/bits, A:1>>, <<RowB/bits, B:1>>, <<RowC/bits, C:1>>);
+version_bits([], RowA, RowB, RowC) ->
+	bits_append([RowA, RowB, RowC]).
+
+overlay_format([H|L], M, V, Acc) ->
+	{M0, V0, Row} = overlay1(H, M, V, []),
+	overlay_format(L, M0, V0, [Row|Acc]);
+overlay_format([], <<>>, <<>>, Acc) ->
+	lists:reverse(Acc).
+%
+overlay1([m|L], <<M0:1, M/bits>>, V, Acc) ->
+	overlay1(L, M, V, [M0|Acc]);
+overlay1([v|L], M, <<V0:1, V/bits>>, Acc) ->
+	overlay1(L, M, V, [V0|Acc]);
+overlay1([H|L], M, V, Acc) ->
+	overlay1(L, M, V, [H|Acc]);
+overlay1([], M, V, Acc) ->
+	{M, V, lists:reverse(Acc)}.
+
+%
+encode_bits([H|T], QZ, Acc) ->
+	Acc0 = encode_bits0(H, <<Acc/bits, 0:QZ>>),
+	encode_bits(T, QZ, <<Acc0/bits, 0:QZ>>);
+encode_bits([], _, Acc) ->
+	Acc.
+	
+encode_bits0([H|T], Acc) when is_integer(H) ->
+	encode_bits0(T, <<Acc/bits, H:1>>);
+encode_bits0([], Acc) ->
+	Acc.
+
+
+
+
+%% Selects the lowest penalty candidate from a list of bit matrices
+choose_matrix([H|T]) ->
+	Score = score_candidate(H),
+	select_candidate(T, 0, 0, Score, H).
+
+select_candidate([H|T], Count, Mask, Score, C) ->
+	case score_candidate(H) of
+	X when X < Score ->
+		select_candidate(T, Count + 1, Count + 1, X, H);
+	_ ->
+		select_candidate(T, Count + 1, Mask, Score, C)
+	end;
+select_candidate([], _, Mask, _Score, C) ->
+	%?TTY({selected, Mask, {score, Score}}),
+	{Mask, C}.
+
+score_candidate(C) ->
+	Rule1 = apply_penalty_rule_1(C),
+	Rule2 = apply_penalty_rule_2(C),
+	Rule3 = apply_penalty_rule_3(C),
+	Rule4 = apply_penalty_rule_4(C),
+	Total = Rule1 + Rule2 + Rule3 + Rule4,
+	%?TTY({score, Total, [Rule1, Rule2, Rule3, Rule4]}),
+	Total.
+	
+%% Section 8.2.2
+apply_penalty_rule_1(Candidate) ->
+	ScoreRows = rule1(Candidate, 0),
+	ScoreCols = rule1(rows_to_columns(Candidate), 0),
+	ScoreRows + ScoreCols.
+%
+rule1([Row|T], Score) ->
+	Score0 = rule1_row(Row, Score),
+	rule1(T, Score0);
+rule1([], Score) ->
+	Score.
+%
+rule1_row(L = [H|_], Score) ->
+	F = fun
+		(1) when H =:= 1 ->
+			true;
+		(1) ->
+			false;
+		(_) when H =:= 0 orelse is_integer(H) =:= false ->
+			true;
+		(_) ->
+			false
+		end,
+	{H0,T0} = lists:splitwith(F, L),
+	case length(H0) of 
+	Repeats when Repeats >= 5 ->
+		Penalty = ?PENALTY_RULE_1 + Repeats - 5,
+		rule1_row(T0, Score + Penalty);
+	_ ->
+		rule1_row(T0, Score)
+	end;
+rule1_row([], Score) ->
+	Score.
+
+%%
+apply_penalty_rule_2(_M = [H, H0|T]) ->
+%	?TTY(M),
+	Blocks = rule2(1, 1, H, H0, [H0|T], []),
+	Blocks0 = composite_blocks(Blocks, []),
+	Blocks1 = composite_blocks(Blocks0, []),
+%	?TTY(Blocks1),
+	score_blocks(Blocks1, 0).
+
+score_blocks([{_, {M, N}, _}|T], Acc) ->
+	Score = ?PENALTY_RULE_2 * (M - 1) * (N - 1),
+	score_blocks(T, Acc + Score);
+score_blocks([], Acc) ->
+	Acc.
+	
+rule2(X, Y, [H, H|T], [H, H|T0], Rows, Acc) ->
+	rule2(X + 1, Y, [H|T], [H|T0], Rows, [{{X, Y}, {2, 2}, H}|Acc]);
+rule2(X, Y, [_|T], [_|T0], Rows, Acc) ->
+	rule2(X + 1, Y, T, T0, Rows, Acc);
+rule2(_, Y, [], [], [H, H0|T], Acc) ->
+	rule2(1, Y + 1, H, H0, [H0|T], Acc);
+rule2(_, _, [], [], [_], Acc) ->
+	lists:reverse(Acc).
+
+composite_blocks([H|T], Acc) ->
+	{H0, T0} = composite_block(H, T, []),
+	composite_blocks(T0, [H0|Acc]);
+composite_blocks([], Acc) ->
+	lists:reverse(Acc).
+
+composite_block(B, [H|T], Acc) ->
+	case combine_block(B, H) of
+	false ->
+		composite_block(B, T, [H|Acc]);
+	B0 ->
+		composite_block(B0, T, Acc)
+	end;
+composite_block(B, [], Acc) ->
+	{B, lists:reverse(Acc)}.
+
+% Does Block 0 contain the Block 1 coordinate?
+combine_block(B = {{X, Y}, {SX, SY}, _}, B0 = {{X0, Y0}, _, _}) 
+		when X0 < X + SX orelse Y0 < Y + SY  ->
+	combine_block0(B, B0);
+combine_block(_, _) ->
+	false.
+	
+% are they same valued?
+combine_block0(B = {_, _, V}, B0 = {_, _, V0}) 
+	when V =:= V0 orelse (V =/= 1 andalso V0 =/= 1) ->
+	combine_block1(B, B0);
+combine_block0(_, _) ->
+	false.
+	
+% is B extended by B0 horizontally?
+combine_block1({{X, Y}, {SX, SY}, V}, {{X0, Y}, {SX0, SY}, _}) when X0 =:= X + SX - 1 ->
+	{{X, Y}, {SX + SX0 - 1, SY}, V};
+% is B extended by B0 vertically?
+combine_block1({{X, Y}, {SX, SY}, V}, {{X, Y0}, {SX, SY0}, _}) when Y0 =:= Y + SY - 1 ->
+	{{X, Y}, {SX, SY + SY0 - 1}, V};
+combine_block1(_, _) ->
+	false.
+
+%%
+apply_penalty_rule_3(Candidate) -> 
+	RowScores = [rule3(Row, 0) || Row <- Candidate],
+	ColumnScores = [rule3(Col, 0) || Col <- rows_to_columns(Candidate)],
+	lists:sum(RowScores) + lists:sum(ColumnScores).
+%
+rule3(Row = [1|T], Score) ->
+	Ones = lists:takewhile(fun(X) -> X =:= 1 end, Row),
+	Scale = length(Ones),
+	case Scale * 7 of
+	Length when Length > length(Row) ->
+		rule3(T, Score);
+	Length ->
+		case is_11311_pattern(lists:sublist(Row, Length), Scale) of
+		true ->
+			rule3(T, Score + ?PENALTY_RULE_3);
+		false ->
+			rule3(T, Score)
+		end
+	end;
+rule3([_|T], Score) ->
+	rule3(T, Score);
+rule3([], Acc) ->
+	Acc.
+%
+is_11311_pattern(List, Scale) ->
+	List0 = lists:map(fun(X) when X =:= 1 -> 1; (_) -> 0 end, List), 
+	Result = condense(List0, Scale, []),
+	Result =:= [1,0,1,1,1,0,1].
+%
+condense([], _, Acc) ->
+	lists:reverse(Acc);
+condense(L, Scale, Acc) ->
+	{H, T} = lists:split(Scale, L),
+	case lists:sum(H) of
+	Scale ->
+		condense(T, Scale, [1|Acc]);
+	0 ->
+		condense(T, Scale, [0|Acc]);
+	_ ->
+		undefined
+	end.
+	
+%%
+apply_penalty_rule_4(Candidate) ->
+	Proportion = rule4(Candidate, 0, 0),
+	%?TTY({proportion, Proportion}),
+	?PENALTY_RULE_4 * (trunc(abs(Proportion * 100 - 50)) div 5).
+%	
+rule4([H|T], Dark, All) ->
+	All0 = All + length(H),
+	Dark0 = Dark + length([X || X <- H, X =:= 1]),
+	rule4(T, Dark0, All0);
+rule4([], Dark, All) ->
+	Dark / All.
+	
+%
+rows_to_columns(L) ->
+	rows_to_columns(L, []).
+rows_to_columns([[]|_], Acc) ->
+	lists:reverse(Acc);
+rows_to_columns(L, Acc) ->
+	Heads = [H || [H|_] <- L],
+	Tails = [T || [_|T] <- L],
+	rows_to_columns(Tails, [Heads|Acc]).
+
+
+-spec bits_duplicate(bitstring(), pos_integer()) -> bitstring().
+
+bits_duplicate(Bitstring, 1) ->
+    Bitstring;
+bits_duplicate(Bitstring, CopiesNum) ->
+    <<Bitstring/bits, (bits_duplicate(Bitstring, CopiesNum - 1))/bits>>.
+
+
+-spec bits_append([bitstring()]) -> bitstring().
+
+bits_append([]) -> <<>>;
+bits_append([H | T]) ->
+    <<H/bits, (bits_append(T))/bits>>.
+
+
+-spec bits_reverse(bitstring()) -> bitstring().
+
+bits_reverse(<<>>) -> <<>>;
+bits_reverse(<<Bit:1, Bitstring/bits>>) ->
+    << (bits_reverse(Bitstring))/bits, Bit:1 >>.
+
+
+%%
+bitstring(Bin) ->
+    bitstring(Bin, <<>>).
+bitstring(<<0:1, Bin/bits>>, Acc) ->
+    bitstring(Bin, <<Acc/binary, $0>>);
+bitstring(<<1:1, Bin/bits>>, Acc) ->
+    bitstring(Bin, <<Acc/binary, $1>>);
+bitstring(<<>>, Acc) ->
+    Acc.
+
+%%
+stringbits(Bin) ->
+    stringbits(Bin, <<>>).
+stringbits(<<$0, Bin/binary>>, Acc) ->
+    stringbits(Bin, <<Acc/bits, 0:1>>);
+stringbits(<<$1, Bin/binary>>, Acc) ->
+    stringbits(Bin, <<Acc/bits, 1:1>>);
+stringbits(<<>>, Acc) ->
+    Acc.    

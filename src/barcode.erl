@@ -38,7 +38,8 @@
          {code25i,       {bar_interl_2_of_5, #{} } },
          {code25icrc,    {bar_interl_2_of_5_crc, #{} } },
          {itf14,         {bar_itf_14, #{} } },
-         {pdf417,        {bar_pdf417, #{} } }
+         {pdf417,        {bar_pdf417, #{} } },
+         {qrcode,        {bar_qrcode, #{} } }
         ]).
 
 -spec save_png(Coder, Text, Filename) -> ok when

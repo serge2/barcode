@@ -13,6 +13,7 @@ Supported types:
 - code2icrc     (variable number of digits + 1 check)
 - itf14         (14 digits, bearer zone)
 - pdf417        (2d, variable number of symbols, ascii, bytes)
+- qrcode        (2d, versions 1-40, error correction levels L/M/Q/H)
 
 How to use
 -----
