@@ -2,8 +2,10 @@
 -behaviour(barcode).
 
 -export([
-         encode/1
+         encode/2
         ]).
+
+-type options() :: #{}. % No options supported
 
 -define(CHARSET, "0123456789").
 -define(SCHEMA,
@@ -26,10 +28,10 @@
 -define(QUIET_ZONE_SIZE, 10).
 -define(BEARER_ZONE_SIZE, 5).
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Width::pos_integer(),
+-spec encode(Text, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
+  Text :: binary(), Options :: options(), Width::pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
-encode(Text) ->
+encode(Text, _Options) ->
     Chars = string:to_graphemes(Text),
     length(Chars) == 14 orelse error(incorrect_text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
@@ -50,8 +52,7 @@ loop([Ch1, Ch2 | Rest], Values, BinAcc) ->
     CodeBits = gen_code(merge_schemas(Schema1, Schema2)),
     loop(Rest, [Value2, Value1 | Values], <<BinAcc/bits, CodeBits/bits>>);
 
-loop([] = _Chars, Values, BinAcc) ->
-    io:format("Values: ~w~n", [lists:reverse(Values)]),
+loop([] = _Chars, _Values, BinAcc) ->
     add_quiet_zone(<<BinAcc/bits, (gen_code(?STOP_SCHEMA))/bits>>, ?QUIET_ZONE_SIZE).
 
 merge_schemas(Schema1, Schema2) ->

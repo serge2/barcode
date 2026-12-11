@@ -2,8 +2,11 @@
 -behaviour(barcode).
 
 -export([
-         encode/1
+         encode/2
         ]).
+
+-type options() :: #{}. % No options supported
+
 
 % https://barcode-coder.com/en/standard-2-of-5-specification-103.html
 
@@ -27,10 +30,10 @@
 -define(HEIGHT, 30).
 -define(QUIET_ZONE_SIZE, 10).
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Width::pos_integer(),
+-spec encode(Text, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
+  Text :: binary(), Options :: options(), Width::pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
-encode(Text) ->
+encode(Text, _Options) ->
     Chars = string:to_graphemes(Text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
     Bitstring = loop(Chars, [], ?START),
@@ -43,8 +46,7 @@ loop([Ch | Rest], Values, BinAcc) ->
     Code = translate(Value),
     loop(Rest, [Value | Values], <<BinAcc/bits, Code:14>>);
 
-loop([] = _Chars, Values, BinAcc) ->
-    io:format("Values: ~w~n", [lists:reverse(Values)]),
+loop([] = _Chars, _Values, BinAcc) ->
     add_quiet_zone(<<BinAcc/bits, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
 
 -spec value(Char :: integer(), CharSet :: list(integer())) -> Value :: non_neg_integer().

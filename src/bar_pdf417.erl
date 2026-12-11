@@ -11,8 +11,10 @@
 
 
 -export([
-         encode/1
+         encode/2
         ]).
+
+-type options() :: #{}. % No options supported
 
 -define(SCHEMA,
         {
@@ -1070,10 +1072,10 @@
           quiet => true
          }).
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Width::pos_integer(),
+-spec encode(Text, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
+  Text :: binary(), Options :: options(), Width::pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
-encode(Text) ->
+encode(Text, _Options) ->
 %    Options = maps:merge(?DEFAULT_OPTS, InOpts),
     Chars = binary_to_list(Text),
     Codewords = chars_to_codewords(?MODE_TEXT, ?SUBMODE_ALPHA, Chars, []),
@@ -1083,7 +1085,6 @@ encode(Text) ->
     EccLevel = choose_ecc_level(Size),
     EccSize = ecc_size(EccLevel),
     {ColsNum, RowsNum, PadsNum} = choose_matrix_size(Size + EccSize),
-    io:format("Cols:~w, Rows:~w Pads:~w~n", [ColsNum, RowsNum, PadsNum]),
     Pads = lists:duplicate(PadsNum, ?CODEWORD_PAD),
     DataAndPad = [Size | Codewords] ++ Pads,
     EccCodewords = calc_ecc(DataAndPad, EccLevel),
@@ -1116,7 +1117,6 @@ chars_to_codewords(Mode, SubMode, [_|_] = Chars, CodewordsAcc) ->
     end;
 
 chars_to_codewords(_, _, [], CodewordsAcc) ->
-    io:format("Codewords: ~w~n", [CodewordsAcc]),
     CodewordsAcc.
 
 

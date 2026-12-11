@@ -2,8 +2,10 @@
 -behaviour(barcode).
 
 -export([
-         encode/1
+         encode/2
         ]).
+
+-type options() :: #{}. % No options supported
 
 -define(CHARSET, "0123456789").
 -define(CODE,
@@ -25,10 +27,10 @@
 -define(HEIGHT, 30).
 -define(QUIET_ZONE_SIZE, 10).
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Width::pos_integer(),
+-spec encode(Text, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
+  Text :: binary(), Options :: options(), Width::pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
-encode(Text) ->
+encode(Text, _Options) ->
     Chars = string:to_graphemes(Text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
     Bitstring = loop(Chars, [], ?START),
@@ -43,8 +45,6 @@ loop([Ch | Rest], Values, BinAcc) ->
 
 loop([] = _Chars, Values, BinAcc) ->
     CheckSum = calc_check_sum(Values),
-    io:format("Values: ~w~n", [lists:reverse(Values)]),
-    io:format("CheckSum: ~w~n", [CheckSum]),
     CheckSumCode = translate(CheckSum),
     add_quiet_zone(<<BinAcc/bits, CheckSumCode:14, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
 

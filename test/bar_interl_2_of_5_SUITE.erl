@@ -15,6 +15,9 @@
 -include_lib("common_test/include/ct.hrl").
 -include_lib("stdlib/include/assert.hrl").
 
+-define(HEIGHT, 30).
+-define(QUIET_ZONE, 10).
+
 -spec suite() -> [tuple()].
 suite() ->
     [{timetrap, {minutes, 1}}].
@@ -49,36 +52,55 @@ all() ->
 
 -spec test_odd_length_value(Config::[tuple()]) -> term().
 test_odd_length_value(_Config) ->
-    % For odd-length values only the zero-digit is appended to the begin
-    %% <<2#101010001011101110100011101:27>>
-    ?assertMatch({_, _, _}, bar_interl_2_of_5:encode("1")),
-    %% <<2#101010001011101110100010001110001010111011101:45>>
-    ?assertMatch({_, _, _}, bar_interl_2_of_5:encode("123")),
-    %% <<2#101010001011101110100010001110001010111010001011100010111011101:63>>
-    ?assertMatch({_, _, _}, bar_interl_2_of_5:encode("12345")),
-    %% <<2#101010001011101110100010001110001010111010001011100010111010111011101000100011101000101110001011101:99>>
-    ?assertMatch({_, _, _}, bar_interl_2_of_5:encode("123456789")).
+    %% For odd-length values only the zero-digit is prepended
+    assert_pattern(bar_interl_2_of_5:encode(<<"1">>, #{}),
+                     <<2#101010001011101110100011101:27>>),
+    assert_pattern(bar_interl_2_of_5:encode(<<"123">>, #{}),
+                     <<2#101010001011101110100010001110001010111011101:45>>),
+    assert_pattern(bar_interl_2_of_5:encode(<<"12345">>, #{}),
+                     <<2#101010001011101110100010001110001010111010001011100010111011101:63>>),
+    assert_pattern(bar_interl_2_of_5:encode(<<"123456789">>, #{}),
+                     <<2#101010001011101110100010001110001010111010001011100010111010111011101000100011101000101110001011101:99>>).
 
 
 -spec test_even_length_value(Config::[tuple()]) -> term().
 test_even_length_value(_Config) ->
-    % Even-length values encoded as is
-    %% <<2#101011101000101011100011101:27>>
-    ?assertMatch({_, _, _}, bar_interl_2_of_5:encode("12")),
-    %% <<2#101011101000101011100011101110100010100011101:45>>
-    ?assertMatch({_, _, _}, bar_interl_2_of_5:encode("1234")),
-    %% <<2#101011101000101011100011101110100010100011101000111000101011101:63>>
-    ?assertMatch({_, _, _}, bar_interl_2_of_5:encode("123456")),
-    %% <<2#101011101000101011100011101110100010100011101000111000101010001010111000111010111010001110001011101:99>>
-    ?assertMatch({_, _, _}, bar_interl_2_of_5:encode("1234567890")).
+    %% Even-length values encoded as is
+    assert_pattern(bar_interl_2_of_5:encode(<<"12">>, #{}),
+                     <<2#101011101000101011100011101:27>>),
+    assert_pattern(bar_interl_2_of_5:encode(<<"1234">>, #{}),
+                     <<2#101011101000101011100011101110100010100011101:45>>),
+    assert_pattern(bar_interl_2_of_5:encode(<<"123456">>, #{}),
+                     <<2#101011101000101011100011101110100010100011101000111000101011101:63>>),
+    assert_pattern(bar_interl_2_of_5:encode(<<"1234567890">>, #{}),
+                     <<2#101011101000101011100011101110100010100011101000111000101010001010111000111010111010001110001011101:99>>).
 
 -spec test_incorrect_text(Config::[tuple()]) -> term().
 test_incorrect_text(_Config) ->
     % Zero-length text
-    ?assertError(incorrect_text,
-                 bar_interl_2_of_5:encode("")),
+    ?assertError(incorrect_text, bar_interl_2_of_5:encode(<<>>, #{})),
     % Out of the charset
-    ?assertError(incorrect_text,
-                 bar_interl_2_of_5:encode("A0123")).
+    ?assertError(incorrect_text, bar_interl_2_of_5:encode(<<"A0123">>, #{})).
+%%%===================================================================
+%%% Helpers
+%%%===================================================================
 
+%% Quiet zone of these coders is 10 modules of zeros on both sides of the
+%% bars, and the bitmap is ?HEIGHT copies of a single row.
+assert_pattern({Width, Height, Bitmap}, Pattern) ->
+    N = bit_size(Pattern),
+    ?assertEqual(N + 20, Width),
+    ?assertEqual(?HEIGHT, Height),
+    ?assertEqual(Height * Width, bit_size(Bitmap)),
+    Expected = lists:duplicate(?QUIET_ZONE, 0) ++ bits(Pattern)
+               ++ lists:duplicate(?QUIET_ZONE, 0),
+    ?assertEqual(lists:duplicate(Height, Expected),
+                 [row_bits(Row, Width) || <<Row:Width>> <= Bitmap]).
 
+%% List of the 0/1 values of a bitstring.
+bits(Binary) ->
+    [Bit || <<Bit:1>> <= Binary].
+
+%% List of the Width most significant bits of an integer.
+row_bits(Row, Width) ->
+    [ (Row bsr (Width - 1 - I)) band 1 || I <- lists:seq(0, Width - 1)].
