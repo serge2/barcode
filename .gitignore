@@ -1,8 +1,10 @@
-_build
+_build/
 .settings
 .project
 *.beam
 *.o
-ebin
-log
+ebin/
+log/
 .rebar
+.vscode/
+.openmcp/
