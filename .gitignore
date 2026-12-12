@@ -7,4 +7,4 @@ ebin/
 log/
 .rebar
 .vscode/
-.openmcp/
+.tmp/
