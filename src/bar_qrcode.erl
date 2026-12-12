@@ -345,27 +345,52 @@
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
 encode(Data, Options) ->
     EccLevel = maps:get(ecc_level, Options, m),
-    #{version := Version, max_bits := MaxBits, ecc_spec := EccSpec, cci := CCI
-     } = _Params = analyze_data(Data, EccLevel),
-%    io:format("Params:~p~n", [_Params]),
+    QuietZoneSize = maps:get(quiet_zone_size, Options, 4),
+    {Version, Codewords} = encode_payload(Data, EccLevel),   % 8.4-8.8
+    Matrix = place_modules(Version, Codewords),              % 8.9
+    {MaskType, Masked} = apply_best_mask(Matrix, Version),   % 8.8
+    Bitmap = render(Masked, Version, EccLevel, MaskType, QuietZoneSize),
+    Size = dim(Version) + 2 * QuietZoneSize,
+    {Size, Size, Bitmap}.
+
+
+%% The data part of the standard: analysis of the payload, the bit stream,
+%% padding, error correction and interleaving.  Everything version related
+%% stays inside this function.
+-spec encode_payload(binary(), ecc_level()) -> {version(), binary()} | no_return().
+encode_payload(Data, EccLevel) ->
+    #{version := Version, max_bits := MaxBits, ecc_spec := EccSpec, cci := CCI} =
+        analyze_data(Data, EccLevel),
     Bitstream = encode_data(Data, CCI, MaxBits),
-    BlocksWithECC = generate_ecc_blocks(MaxBits, EccSpec, Bitstream),
-    Codewords = merge_blocks(BlocksWithECC),
-%    io:format("Codewords: ~p~n", [Codewords]),
+    Blocks = generate_ecc_blocks(pad_to_capacity(Bitstream, MaxBits), EccSpec),
+    {Version, merge_blocks(Blocks)}.
+
+
+%% A matrix of the symbol of the given version with the data codewords
+%% embedded into it.
+-spec place_modules(version(), binary()) -> [[integer()]].
+place_modules(Version, Codewords) ->
+    Dim = dim(Version),
+    embed_data(Dim, alignment_patterns(Version), get_remainder(Version), Codewords).
+
+
+%% All eight masks are applied to the matrix, the static patterns are added
+%% to every candidate and the candidate with the lowest penalty is chosen.
+-spec apply_best_mask([[integer()]], version()) -> {0..7, [[integer()]]}.
+apply_best_mask(Matrix, Version) ->
     Dim = dim(Version),
     AlignmentCoords = alignment_patterns(Version),
-    Remainder = get_remainder(Version),
-    Matrix = embed_data(Dim, AlignmentCoords, Remainder, Codewords),
-%    io:format("Matrix: ~p~n", [Matrix]),
-    MaskedMatrices = generate_masks(Dim, Matrix),
-    Candidates = [overlay_static(Dim, AlignmentCoords, M) || M <- MaskedMatrices],
-    {MaskType, SelectedMatrix} = choose_matrix(Candidates),
-    FMT = format_info_bits(EccLevel, MaskType),
-    VSN = version_info_bits(Version),
-    QuietZoneSize = maps:get(quiet_zone_size, Options, 4),
-    QRCode = finalize(Dim, FMT, VSN, QuietZoneSize, SelectedMatrix),
-    Size = Dim + QuietZoneSize * 2,
-    {Size, Size, QRCode}.
+    Candidates = [overlay_static(Dim, AlignmentCoords, M)
+                  || M <- generate_masks(Dim, Matrix)],
+    choose_matrix(Candidates).
+
+
+%% Format and version information are placed, the quiet zone is added and the
+%% result is packed into a bitmap.
+-spec render([[integer()]], version(), ecc_level(), 0..7, non_neg_integer()) -> bitstring().
+render(Matrix, Version, EccLevel, MaskType, QuietZoneSize) ->
+    finalize(dim(Version), format_info_bits(EccLevel, MaskType),
+             version_info_bits(Version), QuietZoneSize, Matrix).
 
 
 -spec analyze_data(Data, EccLevel) -> AnalysisInfo | no_return() when
@@ -420,20 +445,24 @@ get_remainder(Version) ->
     lists:nth(Version, ?REMAINDER_BITS).
 
 
-%%
-generate_ecc_blocks(TotalSizeBits, EccSpec, Bin) ->
-    Bin0 = pad_data(Bin, TotalSizeBits div 8),
-    generate_ecc(Bin0, EccSpec, []).
-
-
-pad_data(Bin, TotalSize) ->
-    DataSize = byte_size(Bin),
-    PaddingSize = TotalSize - DataSize,
+%% The data bit stream is padded to the capacity of the symbol with the
+%% 0xEC / 0x11 pad codewords (8.4.9).
+-spec pad_to_capacity(bitstring(), pos_integer()) -> binary().
+pad_to_capacity(Bin, TotalSizeBits) ->
+    TotalSize = TotalSizeBits div 8,
+    PaddingSize = TotalSize - byte_size(Bin),
     Padding = binary:copy(<<?PAD_0, ?PAD_1>>, PaddingSize bsr 1),
     case PaddingSize band 1 of
         0 -> <<Bin/binary, Padding/binary>>;
         1 -> <<Bin/binary, Padding/binary, ?PAD_0>>
     end.
+
+
+%% Splits the data into the blocks of the version and adds the recovery
+%% codes to every block.
+-spec generate_ecc_blocks(binary(), ecc_spec()) -> [{binary(), binary()}].
+generate_ecc_blocks(Bin, EccSpec) ->
+    generate_ecc(Bin, EccSpec, []).
 
 
 generate_ecc(Bin, [{C, L, D}|T], Acc) ->
