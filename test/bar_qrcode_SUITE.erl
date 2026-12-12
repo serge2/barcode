@@ -13,6 +13,11 @@
 
 -export([version_selection/1,
          oversized_data/1,
+         mode_capacity/1,
+         cci_widths/1,
+         segment_errors/1,
+         auto_mode_switch/1,
+         data_codewords/1,
          invalid_options/1,
          quiet_zone_is_blank/1,
          finder_patterns/1,
@@ -37,7 +42,16 @@
          {26, m, 2}, {27, m, 3},
          {1273, h, 40}]).
 
+%% {Mode, EccLevel, LastFitting, FirstOverflow}: the capacities of
+%% ISO/IEC 18004 Table 7 at the version boundaries.
+-define(MODE_CAPACITY_BOUNDARIES,
+        [{numeric, l, 41, 42}, {numeric, m, 34, 35},
+         {numeric, q, 27, 28}, {numeric, h, 17, 18},
+         {alphanumeric, l, 25, 26}, {alphanumeric, m, 20, 21},
+         {alphanumeric, q, 16, 17}, {alphanumeric, h, 10, 11}]).
+
 -include("qrcode_rs_reference.hrl").
+-include("qrcode_segment_reference.hrl").
 -include("qrcode_mask_reference.hrl").
 
 %% 7x7 finder pattern: dark border ring, light ring, dark 3x3 core.
@@ -52,6 +66,11 @@ finder_row(6) -> [1, 1, 1, 1, 1, 1, 1].
 all() ->
     [version_selection,
      oversized_data,
+     mode_capacity,
+     cci_widths,
+     segment_errors,
+     auto_mode_switch,
+     data_codewords,
      invalid_options,
      quiet_zone_is_blank,
      finder_patterns,
@@ -199,9 +218,115 @@ png_output(_Config) ->
     <<137, 80, 78, 71, 13, 10, 26, 10, _:32, "IHDR", Width:32, Height:32, _/binary>> = PNG,
     ?assertEqual({29, 29}, {Height, Width}).
 
+
+%% The capacities of the numeric and of the alphanumeric mode are checked at
+%% the version boundaries of Table 7 through the image size: a wrong
+%% capacity selects another version and therefore another picture.
+mode_capacity(_Config) ->
+    lists:foreach(
+      fun({Mode, Level, Count, Version}) ->
+              Sign = sign_of(Mode),
+              Payload = binary:copy(<<Sign>>, Count),
+              {W, _H, _B} = bar_qrcode:encode_segments([{Mode, Payload}],
+                                                       #{ecc_level => Level}),
+              ?assertEqual(21 + 4 * (Version - 1) + 2 * ?QUIET_ZONE, W,
+                           [{comment, io_lib:format("~p signs of ~p mode at level ~p must use "
+                                                    "version ~p", [Count, Mode, Level, Version])}])
+      end,
+      [{Mode, Level, Fits, 1} || {Mode, Level, Fits, _} <- ?MODE_CAPACITY_BOUNDARIES] ++
+      [{Mode, Level, Overflow, 2} || {Mode, Level, _, Overflow} <- ?MODE_CAPACITY_BOUNDARIES]).
+
+%% Table 3: the character count indicator grows at versions 10 and 27.  The
+%% boundaries below only hold with the right width, a wider field would push
+%% the payload into the next version, a narrower one would let it into the
+%% previous one.
+cci_widths(_Config) ->
+    lists:foreach(
+      fun({Mode, Count, Version}) ->
+              Sign = sign_of(Mode),
+              {W, _H, _B} = bar_qrcode:encode_segments(
+                              [{Mode, binary:copy(<<Sign>>, Count)}],
+                              #{ecc_level => l, quiet_zone_size => 0}),
+              ?assertEqual(21 + 4 * (Version - 1), W,
+                           [{comment, io_lib:format("~p signs of ~p mode at level l must use "
+                                                    "version ~p", [Count, Mode, Version])}])
+      end,
+      [{numeric, 552, 9}, {numeric, 553, 10}, {numeric, 652, 10}, {numeric, 653, 11},
+       {numeric, 3283, 26}, {numeric, 3284, 27}, {numeric, 3517, 27}, {numeric, 3518, 28},
+       {alphanumeric, 335, 9}, {alphanumeric, 336, 10}, {alphanumeric, 395, 10},
+       {alphanumeric, 396, 11}, {alphanumeric, 1990, 26}, {alphanumeric, 1991, 27},
+       {alphanumeric, 2132, 27}, {alphanumeric, 2133, 28}]).
+
+%% A sign that does not belong to the requested mode must be reported, not
+%% silently re-encoded in another mode (Table 2 of the standard).
+segment_errors(_Config) ->
+    ?assertEqual({qrcode, {invalid_data_for_mode, numeric, 2}},
+                 reason(fun() -> bar_qrcode:encode_segments([{numeric, <<"12a4">>}],
+                                                            #{ecc_level => m}) end)),
+    ?assertEqual({qrcode, {invalid_data_for_mode, alphanumeric, 0}},
+                 reason(fun() -> bar_qrcode:encode_segments([{alphanumeric, <<"hello">>}],
+                                                            #{ecc_level => m}) end)),
+    ?assertEqual({qrcode, {invalid_request, {unknown, <<"x">>}}},
+                 reason(fun() -> bar_qrcode:encode_segments([{unknown, <<"x">>}],
+                                                            #{ecc_level => m}) end)).
+
+%% In the automatic mode the boundaries between the character classes are
+%% chosen so that the symbol is not larger than one built from an explicit
+%% plan, and the mixed data is really split into several segments.
+auto_mode_switch(_Config) ->
+    Payload = <<"AB1234567890AB1234567890AB1234567890!">>,
+    {W, _H, _B} = bar_qrcode:encode(Payload, #{ecc_level => m}),
+    Plan = plan_of(Payload, m),
+    ?assertEqual(3, length(Plan),
+                 [{comment, "the payload must be split into several segments"}]),
+    ?assertEqual({alphanumeric, <<"AB1234567890AB1234567890AB">>}, hd(Plan)),
+    ?assertEqual(21 + 4 * (2 - 1) + 2 * ?QUIET_ZONE, W),   % version 2
+    Explicit = bar_qrcode:encode_segments(Plan, #{ecc_level => m}),
+    ?assertEqual({W, _H, _B}, Explicit).
+
+%% The data codewords are compared with the vectors of
+%% qrcode_segment_reference.hrl, which follow 7.4.9 and 7.4.10: the
+%% terminator, the zero bits up to the codeword boundary and only then the
+%% pad codewords.  A payload whose stream ends on a boundary must not be
+%% followed by a zero codeword.
+data_codewords(_Config) ->
+    lists:foreach(
+      fun({Mode, Level, Data, Version, Codewords}) ->
+              {GotVersion, Got} = data_codewords(Mode, Level, Data),
+              ?assertEqual(Version, GotVersion,
+                           [{comment, io_lib:format("version of ~p at level ~p", [Data, Level])}]),
+              ?assertEqual(Codewords, Got,
+                           [{comment, io_lib:format("data codewords of ~p mode ~p at level ~p",
+                                                    [Mode, Data, Level])}])
+      end, ?QRCODE_SEGMENT_VECTORS).
+
 %%%===================================================================
 %%% Helpers
 %%%===================================================================
+
+%% A payload of N signs of Mode: the digits for numeric, the Table 2 signs
+%% for the alphanumeric mode.
+sign_of(numeric) -> $1;
+sign_of(alphanumeric) -> $A.
+
+%% {Version, [Codeword]} of the data before the recovery coding.
+data_codewords(Mode, Level, Data) ->
+    #{version := Version, max_bits := MaxBits, plan := Plan} =
+        bar_qrcode:analyze_data([{Mode, Data}], Level),
+    {Version,
+     binary_to_list(bar_qrcode:pad_to_capacity(
+                       bar_qrcode:plan_to_bits(Plan, Version, MaxBits), MaxBits))}.
+
+%% The reason of the error raised by the call.
+reason(F) ->
+    try F()
+    catch error:Reason -> Reason
+    end.
+
+%% The segments the automatic mode has chosen.
+plan_of(Data, Level) ->
+    #{plan := Plan} = bar_qrcode:analyze_data([{auto, Data}], Level),
+    Plan.
 
 %% Module value (1 = dark) at row Row, column Col of a W-modules wide bitmap.
 module_value(Row, Col, W, Bitmap) ->

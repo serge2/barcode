@@ -7,18 +7,24 @@
 % The implementation is very basic:
 % Micro QR codes  - no
 % Byte mode  - yes
-% Digits mode  - no
-% Alpha-Digits mode  - no
+% Digits mode  - yes
+% Alpha-Digits mode  - yes
 % Kanji mode  - no
-% Mixed mode  - no
+% Mixed mode  - yes, the data is a list of mode tagged segments
 % Extended channel intertretations (ECI) - no
 % Structured append mode  - no
 % FNC1  - no
 
--compile([export_all]).
-
 -export([
-         encode/2
+         encode/2,
+         encode_segments/2,
+         %% The stages below are exported for the test suite only: every one
+         %% of them is checked against the standard on its own.
+         analyze_data/2,
+         plan_to_bits/3,
+         pad_to_capacity/2,
+         generate_mask/2,
+         generate_masks/2
         ]).
 
 
@@ -31,11 +37,28 @@
 
 -type version() :: 1..40.
 -type ecc_spec() :: [{BlocksNum :: pos_integer(), TotalSize :: pos_integer(), DataSize :: pos_integer()}].
--type version_info() :: {version(), {MaxBits :: pos_integer(), ecc_spec()}}.
+
+%% Data encoding modes of 5.4.10, Table 2.  Kanji is not implemented yet,
+%% but the mode is named here so the segment type does not change when it
+%% is added.
+-type mode() :: numeric | alphanumeric | byte.
+
+%% A piece of data with the mode it has to be encoded in.  `auto' asks the
+%% encoder to choose the mode, possibly switching it inside the piece.
+-type request() :: {mode() | auto, binary()}.
+
+%% A piece of data with the mode it will be encoded in.
+-type segment() :: {mode(), binary()}.
+
+%% The character count indicator width in bits for every mode of a version
+%% group (7.4.1, Table 3).
+-type cci_widths() :: #{mode() => pos_integer()}.
+
 -type analysis_info() :: #{version => version(),
                            max_bits => pos_integer(),
                            ecc_spec => ecc_spec(),
-                           cci => pos_integer()}.
+                           plan => [request()],
+                           bits => pos_integer()}.
 
 -type options() :: #{
                      ecc_level => ecc_level(),              % Default - m
@@ -345,10 +368,18 @@
   Text :: binary(), Options :: options(), Width::pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
 encode(Data, Options) ->
+    %% The plain blob: one request whose mode the encoder chooses itself.
+    encode_segments([{auto, Data}], Options).
+
+
+-spec encode_segments(Requests, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
+  Requests :: [request()], Options :: options(), Width :: pos_integer(),
+  Height :: pos_integer(), BarCodeBitmap :: bitstring().
+encode_segments(Requests, Options) ->
     #{ecc_level := EccLevel, quiet_zone_size := QuietZoneSize} = parse_options(Options),
-    {Version, Codewords} = encode_payload(Data, EccLevel),   % 8.4-8.8
-    Matrix = place_modules(Version, Codewords),              % 8.9
-    {MaskType, Masked} = apply_best_mask(Matrix, Version),   % 8.8
+    {Version, Codewords} = encode_payload(Requests, EccLevel),   % 8.4-8.8
+    Matrix = place_modules(Version, Codewords),                  % 8.9
+    {MaskType, Masked} = apply_best_mask(Matrix, Version),       % 8.8
     Bitmap = render(Masked, Version, EccLevel, MaskType, QuietZoneSize),
     Size = dim(Version) + 2 * QuietZoneSize,
     {Size, Size, Bitmap}.
@@ -375,11 +406,11 @@ check_option(Key, Value, _Acc) ->
 %% The data part of the standard: analysis of the payload, the bit stream,
 %% padding, error correction and interleaving.  Everything version related
 %% stays inside this function.
--spec encode_payload(binary(), ecc_level()) -> {version(), binary()} | no_return().
-encode_payload(Data, EccLevel) ->
-    #{version := Version, max_bits := MaxBits, ecc_spec := EccSpec, cci := CCI} =
-        analyze_data(Data, EccLevel),
-    Bitstream = encode_data(Data, CCI, MaxBits),
+-spec encode_payload([request()], ecc_level()) -> {version(), binary()} | no_return().
+encode_payload(Requests, EccLevel) ->
+    #{version := Version, max_bits := MaxBits, ecc_spec := EccSpec, plan := Plan} =
+        analyze_data(Requests, EccLevel),
+    Bitstream = plan_to_bits(Plan, Version, MaxBits),
     Blocks = generate_ecc_blocks(pad_to_capacity(Bitstream, MaxBits), EccSpec),
     {Version, merge_blocks(Blocks)}.
 
@@ -414,39 +445,303 @@ render(Matrix, Version, EccLevel, MaskType, QuietZoneSize) ->
 %% The smallest version in which the payload fits at the requested level.
 %% The groups of ?CCI_SIZE are ordered by version, so the first fitting
 %% candidate is the version we want.
--spec analyze_data(Data, EccLevel) -> AnalysisInfo | no_return() when
-    Data :: binary(), EccLevel :: ecc_level(), AnalysisInfo :: analysis_info().
-analyze_data(Data, EccLevel) ->
-    DataBits = bit_size(Data),
-    case lists:flatmap(fun(Group) -> fitting_versions(Group, EccLevel, DataBits) end,
+-spec analyze_data(Requests, EccLevel) -> AnalysisInfo | no_return() when
+    Requests :: [request()], EccLevel :: ecc_level(), AnalysisInfo :: analysis_info().
+analyze_data(Requests, EccLevel) ->
+    Checked = check_requests(Requests),
+    case lists:flatmap(fun(Group) -> fitting_versions(Checked, Group, EccLevel) end,
                        ?CCI_SIZE) of
         [AnalysisInfo|_] -> AnalysisInfo;
         [] -> error({qrcode, {too_much_data, EccLevel}})
     end.
 
 
-fitting_versions({StartVersion, FinishVersion, _D, _AN, CCI, _K}, EccLevel, DataSize) ->
-    TotalBits = 4 + CCI + DataSize,
+%% Data of an explicitly requested mode has to be in the character set of
+%% that mode (5.4.10-5.4.13).  A byte request takes any binary, an `auto'
+%% request gets its mode from the optimizer.
+-spec check_requests([request()]) -> [request()] | no_return().
+check_requests(Requests) when is_list(Requests), Requests =/= [] ->
+    [check_request(Request) || Request <- Requests];
+check_requests(Requests) ->
+    error({qrcode, {invalid_requests, Requests}}).
+
+
+check_request({auto, Data}) when is_binary(Data) -> {auto, Data};
+check_request({byte, Data}) when is_binary(Data) -> {byte, Data};
+check_request({numeric, Data}) when is_binary(Data) ->
+    case first_out_of_mode(numeric, Data, 0) of
+        none -> {numeric, Data};
+        Position -> error({qrcode, {invalid_data_for_mode, numeric, Position}})
+    end;
+check_request({alphanumeric, Data}) when is_binary(Data) ->
+    case first_out_of_mode(alphanumeric, Data, 0) of
+        none -> {alphanumeric, Data};
+        Position -> error({qrcode, {invalid_data_for_mode, alphanumeric, Position}})
+    end;
+check_request(Request) ->
+    error({qrcode, {invalid_request, Request}}).
+
+
+first_out_of_mode(_Mode, <<>>, _Position) -> none;
+first_out_of_mode(Mode, <<Char, Rest/binary>>, Position) ->
+    case in_mode(Mode, Char) of
+        true -> first_out_of_mode(Mode, Rest, Position + 1);
+        false -> Position
+    end.
+
+
+%% The character sets of Table 1: the ten digits and the 45 characters of
+%% the alphanumeric mode.
+in_mode(numeric, Char) when Char >= $0, Char =< $9 -> true;
+in_mode(alphanumeric, Char) when Char >= $0, Char =< $9 -> true;
+in_mode(alphanumeric, Char) when Char >= $A, Char =< $Z -> true;
+in_mode(alphanumeric, Char)
+  when Char =:= $\s; Char =:= $$; Char =:= $%; Char =:= $*; Char =:= $+;
+       Char =:= $-; Char =:= $.; Char =:= $/; Char =:= $: -> true;
+in_mode(_Mode, _Char) ->
+    false.
+
+
+%% The requests turned into concrete segments: an `auto' request is split and
+%% given modes by the optimizer, an explicit one is taken as it was asked.
+-spec plan_segments([request()], cci_widths()) -> [segment()].
+plan_segments(Requests, Cci) ->
+    lists:flatmap(fun({auto, Data}) -> optimize_auto(Data, Cci);
+                   (Segment) -> [Segment]
+                end, Requests).
+
+
+fitting_versions(Requests, Group, EccLevel) ->
+    Cci = cci_map(Group),
+    Plan = plan_segments(Requests, Cci),
+    TotalBits = lists:sum([segment_bits(Mode, chars(Mode, Data), Cci)
+                           || {Mode, Data} <- Plan]),
+    {StartVersion, FinishVersion, _Digit, _AlphaNum, _Byte, _Kanji} = Group,
     lists:flatten(
       [case lists:keyfind({Version, EccLevel}, 1, ?CAPACITY) of
            {_, {MaxBits, EccSpec}} when TotalBits =< MaxBits ->
                [#{version => Version, max_bits => MaxBits,
-                  ecc_spec => EccSpec, cci => CCI}];
+                  ecc_spec => EccSpec, plan => Plan}];
            _ ->
                []
-       end || Version <- lists:seq(StartVersion, FinishVersion)]).
+        end || Version <- lists:seq(StartVersion, FinishVersion)]).
 
 
--spec encode_data(Data, CCI, MaxBits) -> EncodedData when
-    Data :: binary(), CCI :: pos_integer(), MaxBits :: pos_integer(),
-    EncodedData :: bitstring().
-encode_data(Data, CCI, MaxBits) ->
-    % Only Bytes mode is supported
-    Size = byte_size(Data),
-    Block = <<?MI_BYTE/bitstring, Size:CCI, Data/binary>>,
-    BlockBits = bit_size(Block),
-    TerminatorSize = min(4, MaxBits - BlockBits),
-    << Block/bitstring, 0:TerminatorSize >>.
+%% The character count indicator widths of the version group (7.4.1 Table 3)
+%% as a mode -> bits map, so that the mode of a segment is the only thing the
+%% rest of the code has to look at.
+cci_map({_Start, _Finish, Digit, AlphaNum, Byte, _Kanji}) ->
+    #{numeric => Digit, alphanumeric => AlphaNum, byte => Byte}.
+
+
+%% Bits a segment takes in the data stream: the mode indicator, the
+%% character count indicator and the packed characters.
+segment_bits(Mode, Chars, Cci) ->
+    4 + maps:get(Mode, Cci) + payload_bits(Mode, Chars).
+
+
+%% The densities of 7.4.3-7.4.6: 10/7/4 bits per 3/2/1 digits, 11/6 bits per
+%% 2/1 alphanumeric characters, 8 bits per byte.
+payload_bits(numeric, Chars) ->
+    (Chars div 3) * 10 + element(Chars rem 3 + 1, {0, 4, 7});
+payload_bits(alphanumeric, Chars) ->
+    (Chars div 2) * 11 + (Chars rem 2) * 6;
+payload_bits(byte, Chars) ->
+    Chars * 8.
+
+
+%% The number of characters of the data.  It is the byte size in every mode
+%% implemented so far; kanji will count differently.
+chars(_Mode, Data) -> byte_size(Data).
+
+
+%% ---------------------------------------------------------------------------
+%% Choosing the mode of the data (appendix J)
+%% ---------------------------------------------------------------------------
+
+%% A mode switch costs the 4 bits of the mode indicator plus the character
+%% count indicator, 20 bits at most.  Absorbing a run of a narrower mode into
+%% a wider segment pays only while the more expensive characters stay cheaper
+%% than that switch, so a span of 40 narrower characters is enough to see
+%% every switch the standard can ask for.
+-define(MODE_WINDOW, 40).
+
+
+%% The plan of a request whose mode is free: the data is cut into runs of the
+%% exclusive subsets of Table J.1, every boundary between two runs is a
+%% candidate for a mode change, and the cheapest covering of the runs wins.
+-spec optimize_auto(binary(), cci_widths()) -> [segment()].
+optimize_auto(Data, Cci) ->
+    {_Cost, Plan} = mode_plan(runs(Data), Cci),
+    [{Mode, binary:part(Data, Start, Chars)}
+     || {Mode, Start, Chars} <- lists:reverse(Plan)].
+
+
+%% Maximal runs of characters of one mode: {Mode, Start, Length}.
+-spec runs(binary()) -> [{mode(), non_neg_integer(), pos_integer()}].
+runs(Data) -> runs(binary_to_list(Data), 0, []).
+
+runs([], _Pos, Acc) ->
+    lists:reverse(Acc);
+runs([Char|Rest], Pos, Acc) ->
+    Class = char_class(Char),
+    case Acc of
+        [{Class, Start, Len}|Tail] -> runs(Rest, Pos + 1, [{Class, Start, Len + 1}|Tail]);
+        _ -> runs(Rest, Pos + 1, [{Class, Pos, 1}|Acc])
+    end.
+
+
+%% The mode of a character: the narrowest one that carries it.
+-spec char_class(byte()) -> mode().
+char_class(Char) when Char >= $0, Char =< $9 -> numeric;
+char_class(Char) -> case in_mode(alphanumeric, Char) of
+                        true -> alphanumeric;
+                        false -> byte
+                    end.
+
+
+%% The modes ranked by how cheaply they carry a character.  The mode of a
+%% segment is the widest of the classes of the runs it covers.
+class_rank(numeric) -> 1;
+class_rank(alphanumeric) -> 2;
+class_rank(byte) -> 3.
+
+mode_of_rank(1) -> numeric;
+mode_of_rank(2) -> alphanumeric;
+mode_of_rank(3) -> byte.
+
+
+%% The walk over the runs: Runs are the ones left to process, Done the ones
+%% before them with the closest first, and States the best plan of every
+%% prefix of the data, the longest prefix first.  A state is {Cost, Plan},
+%% where the plan holds the segments of the prefix in reverse order.
+mode_plan(Runs, Cci) ->
+    mode_plan(Runs, [], [{0, []}], Cci).
+
+mode_plan([], _Done, [State|_], _Cci) ->
+    State;
+mode_plan([Run|Rest], Done, States, Cci) ->
+    Best = best_plan([Run|Done], States, 0, {0, 0, 0}, 0, none, Cci),
+    mode_plan(Rest, [Run|Done], [Best|States], Cci).
+
+
+%% The candidates are the segments that end at the current run and start at
+%% one of the runs walked so far.  The run and the plan of the data before it
+%% are walked in step, so a candidate is priced by the mode that covers all
+%% the runs of the segment.
+best_plan([{Class, Start, Len}|Runs], [{Cost, Plan}|States], Chars, Counts, Rank, Best, Cci) ->
+    Wider = max(Rank, class_rank(Class)),
+    Chars2 = Chars + Len,
+    Counts2 = add_count(Counts, Class, Len),
+    Mode = mode_of_rank(Wider),
+    Candidate = {Cost + segment_bits(Mode, Chars2, Cci), [{Mode, Start, Chars2}|Plan]},
+    Better = case Best of
+                 none -> Candidate;
+                 {BestCost, _} when BestCost =< element(1, Candidate) -> Best;
+                 _ -> Candidate
+             end,
+    Narrow = Chars2 - count_of_rank(Counts2, Wider),
+    case Narrow > ?MODE_WINDOW of
+        true -> Better;
+        false -> best_plan(Runs, States, Chars2, Counts2, Wider, Better, Cci)
+    end;
+best_plan([], _States, _Chars, _Counts, _Rank, Best, _Cci) ->
+    Best.
+
+
+add_count({N1, N2, N3}, Class, Len) ->
+    case class_rank(Class) of
+        1 -> {N1 + Len, N2, N3};
+        2 -> {N1, N2 + Len, N3};
+        3 -> {N1, N2, N3 + Len}
+    end.
+
+count_of_rank({N1, N2, N3}, Rank) ->
+    case Rank of
+        1 -> N1;
+        2 -> N2;
+        3 -> N3
+    end.
+
+
+%% ---------------------------------------------------------------------------
+%% The data bit stream (5.4.9-5.4.13, 8.4.9)
+%% ---------------------------------------------------------------------------
+
+%% Every segment is written as the mode indicator, the character count
+%% indicator of the version and the packed characters.  The stream is closed
+%% with a terminator of up to four zero bits (8.4.9).
+-spec plan_to_bits([segment()], version(), pos_integer()) -> bitstring().
+plan_to_bits(Plan, Version, MaxBits) ->
+    Cci = cci(Version),
+    Bits = lists:foldl(
+             fun({Mode, Data}, Acc) ->
+                 Chars = chars(Mode, Data),
+                 Size = maps:get(Mode, Cci),
+                 <<Acc/bitstring, (mode_indicator(Mode))/bitstring, Chars:Size,
+                   (mode_bits(Mode, Data))/bitstring>>
+             end, <<>>, Plan),
+    TerminatorSize = min(4, MaxBits - bit_size(Bits)),
+    <<Bits/bitstring, 0:TerminatorSize>>.
+
+
+-spec cci(version()) -> cci_widths().
+cci(Version) ->
+    [Group] = [G || G <- ?CCI_SIZE, element(1, G) =< Version, Version =< element(2, G)],
+    cci_map(Group).
+
+
+mode_indicator(Mode) ->
+    case Mode of
+        numeric -> ?MI_DIGIT;
+        alphanumeric -> ?MI_ALPHANUMERIC;
+        byte -> ?MI_BYTE
+    end.
+
+
+%% The characters packed as 7.4.3-7.4.6 tells.
+mode_bits(numeric, Data) -> numeric_bits(Data, <<>>);
+mode_bits(alphanumeric, Data) -> alphanumeric_bits(Data, <<>>);
+mode_bits(byte, Data) -> Data.
+
+
+numeric_bits(<<A, B, C, Rest/binary>>, Acc) ->
+    Value = digit(A) * 100 + digit(B) * 10 + digit(C),
+    numeric_bits(Rest, <<Acc/bitstring, Value:10>>);
+numeric_bits(<<A, B>>, Acc) ->
+    Value = digit(A) * 10 + digit(B),
+    <<Acc/bitstring, Value:7>>;
+numeric_bits(<<A>>, Acc) ->
+    Value = digit(A),
+    <<Acc/bitstring, Value:4>>;
+numeric_bits(<<>>, Acc) ->
+    Acc.
+
+digit(Digit) -> Digit - $0.
+
+
+alphanumeric_bits(<<A, B, Rest/binary>>, Acc) ->
+    Value = alphanumeric_value(A) * 45 + alphanumeric_value(B),
+    alphanumeric_bits(Rest, <<Acc/bitstring, Value:11>>);
+alphanumeric_bits(<<A>>, Acc) ->
+    Value = alphanumeric_value(A),
+    <<Acc/bitstring, Value:6>>;
+alphanumeric_bits(<<>>, Acc) ->
+    Acc.
+
+
+%% The values of Table 2.
+alphanumeric_value(Char) when Char >= $0, Char =< $9 -> Char - $0;
+alphanumeric_value(Char) when Char >= $A, Char =< $Z -> Char - $A + 10;
+alphanumeric_value($ ) -> 36;
+alphanumeric_value($$) -> 37;
+alphanumeric_value($%) -> 38;
+alphanumeric_value($*) -> 39;
+alphanumeric_value($+) -> 40;
+alphanumeric_value($-) -> 41;
+alphanumeric_value($.) -> 42;
+alphanumeric_value($/) -> 43;
+alphanumeric_value($:) -> 44.
 
 
 -spec get_remainder(version()) -> 0 | 3 | 4 |7.
@@ -454,16 +749,22 @@ get_remainder(Version) ->
     lists:nth(Version, ?REMAINDER_BITS).
 
 
-%% The data bit stream is padded to the capacity of the symbol with the
-%% 0xEC / 0x11 pad codewords (8.4.9).
+%% 7.4.10: the zero bits are appended only when the stream does not end on a
+%% codeword boundary, so an already aligned stream goes straight to the
+%% 0xEC / 0x11 pad codewords; a whole zero byte there would be a deviation
+%% (the reference encoder segno does insert one).
 -spec pad_to_capacity(bitstring(), pos_integer()) -> binary().
 pad_to_capacity(Bin, TotalSizeBits) ->
     TotalSize = TotalSizeBits div 8,
-    PaddingSize = TotalSize - byte_size(Bin),
+    Bin1 = case bit_size(Bin) rem 8 of
+               0 -> Bin;
+               Size -> <<Bin/bits, 0:(8 - Size)>>
+           end,
+    PaddingSize = TotalSize - byte_size(Bin1),
     Padding = binary:copy(<<?PAD_0, ?PAD_1>>, PaddingSize bsr 1),
     case PaddingSize band 1 of
-        0 -> <<Bin/binary, Padding/binary>>;
-        1 -> <<Bin/binary, Padding/binary, ?PAD_0>>
+        0 -> <<Bin1/bitstring, Padding/binary>>;
+        1 -> <<Bin1/bitstring, Padding/binary, ?PAD_0>>
     end.
 
 
@@ -604,12 +905,14 @@ embed_data_reversed(A, B, Codewords) ->
 
 
 %% Generates all eight masked versions of the bit matrix
+-spec generate_masks(pos_integer(), [[0 | 1]]) -> [[[0 | 1]]].
 generate_masks(Dim, Matrix) ->
     Masks = [generate_mask(Dim, MaskType) || MaskType <- lists:seq(0, 7)],
     [apply_mask(Matrix, Mask, []) || Mask <- Masks].
 
 %% Mask coordinates follow the ISO/IEC 18004 convention: Row (i) is the
 %% outer loop, Col (j) runs along the row.
+-spec generate_mask(pos_integer(), 0..7) -> [[0 | 1]].
 generate_mask(Max, MaskType) ->
     Indices = lists:seq(0, Max - 1),
     [generate_mask(Indices, Row, MaskType) || Row <- Indices].
@@ -1082,23 +1385,3 @@ bits_reverse(<<>>) -> <<>>;
 bits_reverse(<<Bit:1, Bitstring/bits>>) ->
     << (bits_reverse(Bitstring))/bits, Bit:1 >>.
 
-
-%%
-bitstring(Bin) ->
-    bitstring(Bin, <<>>).
-bitstring(<<0:1, Bin/bits>>, Acc) ->
-    bitstring(Bin, <<Acc/binary, $0>>);
-bitstring(<<1:1, Bin/bits>>, Acc) ->
-    bitstring(Bin, <<Acc/binary, $1>>);
-bitstring(<<>>, Acc) ->
-    Acc.
-
-%%
-stringbits(Bin) ->
-    stringbits(Bin, <<>>).
-stringbits(<<$0, Bin/binary>>, Acc) ->
-    stringbits(Bin, <<Acc/bits, 0:1>>);
-stringbits(<<$1, Bin/binary>>, Acc) ->
-    stringbits(Bin, <<Acc/bits, 1:1>>);
-stringbits(<<>>, Acc) ->
-    Acc.    
