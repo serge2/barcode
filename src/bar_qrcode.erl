@@ -212,12 +212,13 @@
 
 
 % Characters Count Indicator
+% 7.4.1 Table 3
 -define(CCI_SIZE,
         [
          % StartLevel, FinishLevel, Digit, AlphaNum, Byte, Kanji
          {1, 9, 10,  9,  8,  8},         % Version 1-9
-         {10, 27, 12, 11, 16, 10},       % Version 10-27
-         {28, 40, 14, 13, 16, 12}        % Version 28-40
+         {10, 26, 12, 11, 16, 10},       % Version 10-26
+         {27, 40, 14, 13, 16, 12}        % Version 27-40
         ]).
 
 % Mode Indicator (Table 2)
@@ -262,7 +263,7 @@
          [6, 30, 58, 86, 114],           % 26
          [6, 34, 62, 90, 118],           % 27
          [6, 26, 50, 74, 98, 122],       % 28
-         [6, 50, 54, 78, 102, 126],      % 29
+         [6, 30, 54, 78, 102, 126],      % 29
          [6, 26, 52, 78, 104, 130],      % 30
          [6, 30, 56, 82, 108, 134],      % 31
          [6, 34, 60, 86, 112, 138],      % 32
@@ -726,12 +727,15 @@ alignment_patterns(Version) ->
         end,
     lists:sort(F, L1).
 
-% TODO Уточнить проверку координат
+%% The patterns of the three finder patterns' regions are left out: the
+%% alignment pattern would coincide with a finder pattern there. In 1-based
+%% coordinates the centres of the symbol corners are 7 and Dim - 6, so only
+%% those exact positions have to be skipped.
 isnt_finder_region(D, X, Y) ->
     not (
-           (X =< 10 andalso Y =< 10)
-    orelse (X =< 10 andalso Y >= D - 10)
-    orelse (X >= D - 10 andalso Y =< 10)
+           (X =:= 7 andalso Y =:= 7)
+    orelse (X =:= 7 andalso Y =:= D - 6)
+    orelse (X =:= D - 6 andalso Y =:= 7)
     ).
 
 
