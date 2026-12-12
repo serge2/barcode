@@ -15,6 +15,8 @@
          oversized_data/1,
          quiet_zone_is_blank/1,
          finder_patterns/1,
+         mask_patterns/1,
+         mask_application/1,
          rs_reference_vectors/1,
          png_output/1]).
 
@@ -35,6 +37,7 @@
          {1273, h, 40}]).
 
 -include("qrcode_rs_reference.hrl").
+-include("qrcode_mask_reference.hrl").
 
 %% 7x7 finder pattern: dark border ring, light ring, dark 3x3 core.
 finder_row(0) -> [1, 1, 1, 1, 1, 1, 1];
@@ -50,6 +53,8 @@ all() ->
      oversized_data,
      quiet_zone_is_blank,
      finder_patterns,
+     mask_patterns,
+     mask_application,
      rs_reference_vectors,
      png_output].
 
@@ -131,6 +136,38 @@ finder_patterns(_Config) ->
                         end, lists:seq(0, 6))
                 end, lists:seq(0, 6))
       end, [{4, 4}, {4, W - 11}, {W - 11, 4}]).
+
+%% Golden vectors of the eight mask patterns (see qrcode_mask_reference.hrl):
+%% nothing here recomputes the standard, the grids are simply compared with
+%% what bar_qrcode produces.
+mask_patterns(_Config) ->
+    lists:foreach(
+      fun({MaskType, Rows}) ->
+              Grid = bar_qrcode:generate_mask(?MASK_DIM, MaskType),
+              ?assertEqual(?MASK_DIM, length(Grid),
+                           [{comment, io_lib:format("mask ~p must be ~p rows",
+                                                    [MaskType, ?MASK_DIM])}]),
+              ?assertEqual([vector_row(R) || R <- Rows], Grid,
+                           [{comment, io_lib:format("grid of mask ~p", [MaskType])}])
+      end, ?QRCODE_MASK_VECTORS).
+
+%% generate_masks/2 returns the candidates in the order of their numbers, and
+%% candidate N is the original matrix with mask N applied: on an all-light
+%% matrix the candidate is exactly the pattern of mask N.
+mask_application(_Config) ->
+    Light = [[0 || _Col <- lists:seq(0, ?MASK_DIM - 1)]
+             || _Row <- lists:seq(0, ?MASK_DIM - 1)],
+    Candidates = bar_qrcode:generate_masks(?MASK_DIM, Light),
+    ?assertEqual(8, length(Candidates)),
+    lists:foreach(
+      fun({MaskType, Rows}) ->
+              ?assertEqual([vector_row(R) || R <- Rows], lists:nth(MaskType + 1, Candidates),
+                           [{comment, io_lib:format("candidate number of mask ~p", [MaskType])}])
+      end, ?QRCODE_MASK_VECTORS).
+
+%% One row of a golden vector unpacked into module values, leftmost bit first.
+vector_row(Row) ->
+    [(Row bsr (20 - Col)) band 1 || Col <- lists:seq(0, ?MASK_DIM - 1)].
 
 %% The recovery-code generator is checked against vectors that come from
 %% outside this project: qrencode-produced QR matrices and vectors computed

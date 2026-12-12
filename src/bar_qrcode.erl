@@ -570,12 +570,14 @@ generate_masks(Dim, Matrix) ->
     Masks = [generate_mask(Dim, MaskType) || MaskType <- lists:seq(0, 7)],
     [apply_mask(Matrix, Mask, []) || Mask <- Masks].
 
+%% Mask coordinates follow the ISO/IEC 18004 convention: Row (i) is the
+%% outer loop, Col (j) runs along the row.
 generate_mask(Max, MaskType) ->
-    Sequence = lists:seq(0, Max - 1),
-    [generate_mask(Sequence, Y, MaskType) || Y <- Sequence].
+    Indices = lists:seq(0, Max - 1),
+    [generate_mask(Indices, Row, MaskType) || Row <- Indices].
 
-generate_mask(Sequence, Y, MaskType) ->
-    [mask(MaskType, X, Y) || X <- Sequence].
+generate_mask(ColIndices, Row, MaskType) ->
+    [mask(MaskType, Row, Col) || Col <- ColIndices].
 
 
 apply_mask([H|T], [H0|T0], Acc) ->
