@@ -13,6 +13,7 @@
 
 -export([version_selection/1,
          oversized_data/1,
+         invalid_options/1,
          quiet_zone_is_blank/1,
          finder_patterns/1,
          mask_patterns/1,
@@ -51,6 +52,7 @@ finder_row(6) -> [1, 1, 1, 1, 1, 1, 1].
 all() ->
     [version_selection,
      oversized_data,
+     invalid_options,
      quiet_zone_is_blank,
      finder_patterns,
      mask_patterns,
@@ -93,15 +95,22 @@ version_selection(_Config) ->
 
 %% Data that does not fit any version must fail, not emit a truncated symbol.
 oversized_data(_Config) ->
- Payload = binary:copy(<<"a">>, 1274),
- try bar_qrcode:encode(Payload, #{ecc_level => h}) of
-     {W, H, _} ->
-         ct:fail("~p bytes at level h were accepted (~p px)", [1274, W])
- catch
-     Class:Reason ->
-         ct:pal("oversized payload rejected as expected: ~p:~p", [Class, Reason]),
-         ok
- end.
+    Payload = binary:copy(<<"a">>, 1274),
+    ?assertException(error, {qrcode, {too_much_data, h}},
+                     bar_qrcode:encode(Payload, #{ecc_level => h})).
+
+%% A wrong or an unknown option has to be reported, not replaced by a
+%% default: a silent default would produce a symbol the caller did not ask
+%% for.
+invalid_options(_Config) ->
+    lists:foreach(
+      fun(Options) ->
+              ?assertException(error, {qrcode, {invalid_option, _Key, _Value}},
+                               bar_qrcode:encode(<<"1">>, Options))
+      end,
+      [#{ecc_level => x}, #{ecc_level => <<"m">>}, #{quiet_zone_size => -1},
+       #{quiet_zone_size => 2.5}, #{quiet_zone_size => <<"4">>},
+       #{ecl_level => h}, #{mode => byte}]).
 
 quiet_zone_is_blank(_Config) ->
     lists:foreach(

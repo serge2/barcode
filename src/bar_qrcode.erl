@@ -344,14 +344,31 @@
   Text :: binary(), Options :: options(), Width::pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
 encode(Data, Options) ->
-    EccLevel = maps:get(ecc_level, Options, m),
-    QuietZoneSize = maps:get(quiet_zone_size, Options, 4),
+    #{ecc_level := EccLevel, quiet_zone_size := QuietZoneSize} = parse_options(Options),
     {Version, Codewords} = encode_payload(Data, EccLevel),   % 8.4-8.8
     Matrix = place_modules(Version, Codewords),              % 8.9
     {MaskType, Masked} = apply_best_mask(Matrix, Version),   % 8.8
     Bitmap = render(Masked, Version, EccLevel, MaskType, QuietZoneSize),
     Size = dim(Version) + 2 * QuietZoneSize,
     {Size, Size, Bitmap}.
+
+
+%% The only place that reads the options.  A wrong or unknown key is an
+%% error, never a silent default: an unnoticed typo in a key would produce a
+%% symbol the caller did not ask for.
+-spec parse_options(options()) -> options() | no_return().
+parse_options(Options) ->
+    maps:fold(fun(Key, Value, Acc) -> check_option(Key, Value, Acc) end,
+              #{ecc_level => m, quiet_zone_size => 4}, Options).
+
+
+check_option(ecc_level, Value, Acc) when Value =:= l; Value =:= m;
+                                         Value =:= q; Value =:= h ->
+    Acc#{ecc_level => Value};
+check_option(quiet_zone_size, Value, Acc) when is_integer(Value), Value >= 0 ->
+    Acc#{quiet_zone_size => Value};
+check_option(Key, Value, _Acc) ->
+    error({qrcode, {invalid_option, Key, Value}}).
 
 
 %% The data part of the standard: analysis of the payload, the bit stream,
@@ -393,39 +410,30 @@ render(Matrix, Version, EccLevel, MaskType, QuietZoneSize) ->
              version_info_bits(Version), QuietZoneSize, Matrix).
 
 
+%% The smallest version in which the payload fits at the requested level.
+%% The groups of ?CCI_SIZE are ordered by version, so the first fitting
+%% candidate is the version we want.
 -spec analyze_data(Data, EccLevel) -> AnalysisInfo | no_return() when
     Data :: binary(), EccLevel :: ecc_level(), AnalysisInfo :: analysis_info().
 analyze_data(Data, EccLevel) ->
-    DataSize = bit_size(Data),
-    try
-        lists:foreach(fun({StartVersion, FinishVersion, _D, _AN, B, _K}) ->
-                            TotalBits = 4 + B + DataSize,
-                            case find_version(StartVersion, FinishVersion, EccLevel, TotalBits) of
-                                {Version, {MaxBits, EccSpec}} ->
-                                    throw(#{version => Version, max_bits => MaxBits,
-                                            ecc_spec => EccSpec, cci => B});
-                                error -> ignore
-                            end
-                      end, ?CCI_SIZE),
-        error(too_mach_data)
-    catch
-        AnalysisInfo -> AnalysisInfo
+    DataBits = bit_size(Data),
+    case lists:flatmap(fun(Group) -> fitting_versions(Group, EccLevel, DataBits) end,
+                       ?CCI_SIZE) of
+        [AnalysisInfo|_] -> AnalysisInfo;
+        [] -> error({qrcode, {too_much_data, EccLevel}})
     end.
 
 
--spec find_version(StartVersion, FinishVersion, EccLevel, TotalBits) -> VersionInfo | error when
-    StartVersion :: version(), FinishVersion :: version(), EccLevel :: ecc_level(),
-    TotalBits :: non_neg_integer(), VersionInfo :: version_info().
-find_version(StartVersion, FinishVersion, EccLevel, TotalBits) ->
-    try
-        lists:foreach(fun(Version) ->
-                          {_, {MaxBits, EccSpec}} = lists:keyfind({Version, EccLevel}, 1, ?CAPACITY),
-                          TotalBits =< MaxBits andalso throw({Version, {MaxBits, EccSpec}})
-                      end, lists:seq(StartVersion, FinishVersion)),
-        error
-    catch
-        VersionInfo -> VersionInfo
-    end.
+fitting_versions({StartVersion, FinishVersion, _D, _AN, CCI, _K}, EccLevel, DataSize) ->
+    TotalBits = 4 + CCI + DataSize,
+    lists:flatten(
+      [case lists:keyfind({Version, EccLevel}, 1, ?CAPACITY) of
+           {_, {MaxBits, EccSpec}} when TotalBits =< MaxBits ->
+               [#{version => Version, max_bits => MaxBits,
+                  ecc_spec => EccSpec, cci => CCI}];
+           _ ->
+               []
+       end || Version <- lists:seq(StartVersion, FinishVersion)]).
 
 
 -spec encode_data(Data, CCI, MaxBits) -> EncodedData when
