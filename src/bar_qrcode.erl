@@ -363,7 +363,32 @@
 -define(PENALTY_RULE_3, 40).
 -define(PENALTY_RULE_4, 10).
 
--define(FINDER_BITS, <<6240274796270654599595212063015969838585429452563217548030:192>>).
+%% The three finder patterns together with the separators that keep the
+%% data away from them, in the order the rows of a symbol meet them: the
+%% eight rows of the two top blocks, one byte of the left block and one of
+%% the right per row, then the eight rows of the bottom left block.  A byte
+%% is a row of a block, seven modules of the pattern plus its separator;
+%% the separator row of a block is an empty byte.  The right block reads
+%% mirrored, its separator being the first bit of its byte.  The bottom
+%% left block stands alone in its rows, so it is written one byte per row,
+%% and its seven rows of the pattern make the square.
+-define(FINDER_BITS,
+        <<2#11111110, 2#01111111,
+          2#10000010, 2#01000001,
+          2#10111010, 2#01011101,
+          2#10111010, 2#01011101,
+          2#10111010, 2#01011101,
+          2#10000010, 2#01000001,
+          2#11111110, 2#01111111,
+          2#00000000, 2#00000000,
+          2#00000000,
+          2#11111110,
+          2#10000010,
+          2#10111010,
+          2#10111010,
+          2#10111010,
+          2#10000010,
+          2#11111110>>).
 
 -define(VERSION_INFO_POLY, 2#0001_1111_0010_0101).
 -define(FORMAT_INFO_POLY,  2#0000_0101_0011_0111).
