@@ -1,5 +1,4 @@
 -module(bar_interl_2_of_5_crc).
--behaviour(barcode).
 
 -export([
          encode/2

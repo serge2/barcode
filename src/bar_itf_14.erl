@@ -1,5 +1,4 @@
 -module(bar_itf_14).
--behaviour(barcode).
 
 -export([
          encode/2

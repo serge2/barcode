@@ -78,7 +78,8 @@ symbol_shape(_Config) ->
 png_of_every_coder(_Config) ->
     lists:foreach(
       fun({Coder, Text, Width, Height}) ->
-              Png = barcode:encode_to_png(coder_atom(Coder), Text),
+              {W, H, Bitmap} = Coder:encode(Text, #{}),
+              Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),
               ?assertEqual(<<"IHDR">>, binary:part(Png, 12, 4)),
@@ -95,16 +96,3 @@ incorrect_text(_Config) ->
       end,
       rejected()).
 
-%% The names the registry of barcode knows the coders under.
--spec coder_atom(barcoder()) -> atom().
-coder_atom(bar_code128) -> code128;
-coder_atom(bar_upc_a) -> upc_a;
-coder_atom(bar_ean_13) -> ean13;
-coder_atom(bar_ean_8) -> ean8;
-coder_atom(bar_std_2_of_5) -> code25std;
-coder_atom(bar_std_2_of_5_crc) -> code25std_crc;
-coder_atom(bar_interl_2_of_5) -> code25i;
-coder_atom(bar_interl_2_of_5_crc) -> code25icrc;
-coder_atom(bar_itf_14) -> itf14;
-coder_atom(bar_pdf417) -> pdf417;
-coder_atom(bar_qrcode) -> qrcode.

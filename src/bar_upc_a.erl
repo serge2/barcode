@@ -1,5 +1,4 @@
 -module(bar_upc_a).
--behaviour(barcode).
 
 -export([
          encode/2

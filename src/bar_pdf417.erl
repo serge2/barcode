@@ -1,5 +1,4 @@
 -module(bar_pdf417).
--behaviour(barcode).
 
 % The generator of PDF417 bar code symbologies
 % Mode switching is supported

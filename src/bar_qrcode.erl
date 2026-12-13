@@ -1,5 +1,4 @@
 -module(bar_qrcode).
--behaviour(barcode).
 
 % The generator of QR code symbologies
 % Based on "ГОСТ Р ИСО/МЭК 18004-2015 (ISO/IEC 18004:2015)"

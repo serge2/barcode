@@ -240,11 +240,12 @@ rs_reference_vectors(_Config) ->
                                                     [byte_size(Data), NSym])}])
       end, ?QRCODE_RS_VECTORS).
 
-%% The public entry point still has to produce a valid PNG of the right size.
-%% The default recovery level is h, and 13 byte-mode signs only fit version 2
+%% The bitmap of a symbol still has to paint a valid PNG of the right size.
+%% The default recovery level is h, and 13 byte mode signs only fit version 2
 %% at that level, hence a 25 modules wide symbol plus the quiet zone.
 png_output(_Config) ->
-    PNG = barcode:encode_to_png(qrcode, <<"Hello, world!">>),
+    {Width, Height, Bitmap} = bar_qrcode:encode(<<"Hello, world!">>, #{}),
+    PNG = png:bitmap_to_png(Width, Height, Bitmap, grayscale, 1),
     <<137, 80, 78, 71, 13, 10, 26, 10, _:32, "IHDR", Width:32, Height:32, _/binary>> = PNG,
     ?assertEqual({33, 33}, {Height, Width}).
 

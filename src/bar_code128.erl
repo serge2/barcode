@@ -1,5 +1,4 @@
 -module(bar_code128).
--behaviour(barcode).
 
 -export([
          encode/2

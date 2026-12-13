@@ -32,22 +32,29 @@ Supported codes
 How to use
 ----------
 
-Make a picture of a code:
+The library is a set of coders, one per kind of code, plus a writer of
+PNG files.  A coder is asked for a picture of the code and answers with
+its size and with the picture itself; the writer turns that into a file.
 
-```erlang
-%% the image as the bytes of a png file
-barcode:encode_to_png(code128, <<"Hello, world!">>).
-%% => <<137,80,78,71,...>>
-
-%% the same, written to a file
-barcode:save_png(code128, <<"Hello, world!">>, "code128.png").
-%% => ok
+```bash
+rebar3 shell
 ```
 
-A code that has settings takes them in a map:
+```erlang
+%% a code128 symbol of a text, as a bitmap of 198 by 30 modules
+1> bar_code128:encode(<<"Hello, world!">>, #{}).
+{198,30,<<0,52,...>>}
+
+%% painted into a png file
+3> {W,H,B} = bar_code128:encode(<<"Hello, world!">>, #{}),
+3> png:save("code128.png", W, H, B, grayscale, 1).
+ok
+```
+
+A code that has settings takes them in the map:
 
 ```erlang
-barcode:encode_to_png(qrcode, #{ecc_level => l}, <<"123456">>).
+{W,H,B} = bar_qrcode:encode(<<"123456">>, #{ecc_level => l}).
 ```
 
 Settings of the QR code

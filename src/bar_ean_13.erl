@@ -1,5 +1,4 @@
 -module(bar_ean_13).
--behaviour(barcode).
 
 % https://en.wikipedia.org/wiki/International_Article_Number#Encoding_of_the_digits
 
