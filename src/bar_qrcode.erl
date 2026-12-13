@@ -61,10 +61,18 @@
                            plan => [request()],
                            bits => pos_integer()}.
 
+%% The keys are optional: the encoder fills in what the caller left out, and
+%% `undefined' is exactly that — a value still to be chosen.
+%% A module of the matrix while it is being built: either a module value or a
+%% marker of the pattern that owns it — f finder, t timing, a alignment,
+%% m format information, v version information, d data (7.8, 7.9).
+-type matrix_cell() :: 0 | 1 | f | t | a | m | v | d.
+-type matrix() :: [[matrix_cell()]].
+
 -type options() :: #{
-                     ecc_level => ecc_level(),              % Default - h, see resolve/2
-                     version => version(),                  % Default - the smallest fitting one
-                     quiet_zone_size => non_neg_integer()   % Default - 4
+                     ecc_level => ecc_level() | undefined,     % Default - h, see resolve/2
+                     version => version() | undefined,         % Default - the smallest fitting one
+                     quiet_zone_size => non_neg_integer()      % Default - 4
                     }.
 
 
@@ -424,7 +432,7 @@ encode_payload(Requests, Options) ->
 
 %% A matrix of the symbol of the given version with the data codewords
 %% embedded into it.
--spec place_modules(version(), binary()) -> [[integer()]].
+-spec place_modules(version(), binary()) -> matrix().
 place_modules(Version, Codewords) ->
     Dim = dim(Version),
     embed_data(Dim, alignment_patterns(Version), get_remainder(Version), Codewords).
@@ -432,7 +440,7 @@ place_modules(Version, Codewords) ->
 
 %% All eight masks are applied to the matrix, the static patterns are added
 %% to every candidate and the candidate with the lowest penalty is chosen.
--spec apply_best_mask([[integer()]], version()) -> {0..7, [[integer()]]}.
+-spec apply_best_mask(matrix(), version()) -> {0..7, matrix()}.
 apply_best_mask(Matrix, Version) ->
     Dim = dim(Version),
     AlignmentCoords = alignment_patterns(Version),
@@ -443,7 +451,7 @@ apply_best_mask(Matrix, Version) ->
 
 %% Format and version information are placed, the quiet zone is added and the
 %% result is packed into a bitmap.
--spec render([[integer()]], version(), ecc_level(), 0..7, non_neg_integer()) -> bitstring().
+-spec render(matrix(), version(), ecc_level(), 0..7, non_neg_integer()) -> bitstring().
 render(Matrix, Version, EccLevel, MaskType, QuietZoneSize) ->
     finalize(dim(Version), format_info_bits(EccLevel, MaskType),
              version_info_bits(Version), QuietZoneSize, Matrix).
@@ -970,7 +978,7 @@ embed_data_reversed(A, B, Codewords) ->
 
 
 %% Generates all eight masked versions of the bit matrix
--spec generate_masks(pos_integer(), [[0 | 1]]) -> [[[0 | 1]]].
+-spec generate_masks(pos_integer(), matrix()) -> [matrix()].
 generate_masks(Dim, Matrix) ->
     Masks = [generate_mask(Dim, MaskType) || MaskType <- lists:seq(0, 7)],
     [apply_mask(Matrix, Mask, []) || Mask <- Masks].
@@ -986,6 +994,7 @@ generate_mask(ColIndices, Row, MaskType) ->
     [mask(MaskType, Row, Col) || Col <- ColIndices].
 
 
+-spec apply_mask(matrix(), [[0 | 1]], [matrix()]) -> matrix().
 apply_mask([H|T], [H0|T0], Acc) ->
     Row = apply_mask0(H, H0, []),
     apply_mask(T, T0, [Row|Acc]);
