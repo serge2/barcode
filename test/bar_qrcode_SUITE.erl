@@ -115,7 +115,7 @@ version_selection(_Config) ->
 %% Data that does not fit any version must fail, not emit a truncated symbol.
 oversized_data(_Config) ->
     Payload = binary:copy(<<"a">>, 1274),
-    ?assertException(error, {qrcode, {too_much_data, h}},
+    ?assertException(error, {too_much_data, h},
                      bar_qrcode:encode(Payload, #{ecc_level => h})).
 
 %% A wrong or an unknown option has to be reported, not replaced by a
@@ -124,7 +124,7 @@ oversized_data(_Config) ->
 invalid_options(_Config) ->
     lists:foreach(
       fun(Options) ->
-              ?assertException(error, {qrcode, {invalid_option, _Key, _Value}},
+              ?assertException(error, {invalid_option, _Key, _Value},
                                bar_qrcode:encode(<<"1">>, Options))
       end,
       [#{ecc_level => x}, #{ecc_level => <<"m">>}, #{quiet_zone_size => -1},
@@ -152,11 +152,11 @@ version_option(_Config) ->
     ?assertEqual(29, Width(Digits(41), #{version => 1})),        % the capacity of v1 at l
     ?assertEqual(45, Width(Digits(42), #{version => 5})),        % v5, no level asked
     %% The version is pinned together with a level: no silent raise.
-    ?assertEqual({qrcode, {too_much_data, 1, h}},
+    ?assertEqual({too_much_data, 1, h},
                  reason(fun() -> bar_qrcode:encode(Digits(33), #{version => 1,
                                                                 ecc_level => h}) end)),
     %% Not even the weakest level of the pinned version takes the payload.
-    ?assertEqual({qrcode, {too_much_data, 2, l}},
+    ?assertEqual({too_much_data, 2, l},
                  reason(fun() -> bar_qrcode:encode(Digits(78), #{version => 2}) end)).
 
 quiet_zone_is_blank(_Config) ->
@@ -291,13 +291,13 @@ cci_widths(_Config) ->
 %% A sign that does not belong to the requested mode must be reported, not
 %% silently re-encoded in another mode (Table 2 of the standard).
 segment_errors(_Config) ->
-    ?assertEqual({qrcode, {invalid_data_for_mode, numeric, 2}},
+    ?assertEqual({invalid_data_for_mode, numeric, 2},
                  reason(fun() -> bar_qrcode:encode_segments([{numeric, <<"12a4">>}],
                                                             #{ecc_level => m}) end)),
-    ?assertEqual({qrcode, {invalid_data_for_mode, alphanumeric, 0}},
+    ?assertEqual({invalid_data_for_mode, alphanumeric, 0},
                  reason(fun() -> bar_qrcode:encode_segments([{alphanumeric, <<"hello">>}],
                                                             #{ecc_level => m}) end)),
-    ?assertEqual({qrcode, {invalid_request, {unknown, <<"x">>}}},
+    ?assertEqual({invalid_request, {unknown, <<"x">>}},
                  reason(fun() -> bar_qrcode:encode_segments([{unknown, <<"x">>}],
                                                             #{ecc_level => m}) end)).
 

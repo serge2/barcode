@@ -413,7 +413,7 @@ check_option(version, Value, Acc) when is_integer(Value), Value >= 1, Value =< 4
 check_option(quiet_zone_size, Value, Acc) when is_integer(Value), Value >= 0 ->
     Acc#{quiet_zone_size => Value};
 check_option(Key, Value, _Acc) ->
-    error({qrcode, {invalid_option, Key, Value}}).
+    error({invalid_option, Key, Value}).
 
 
 %% The data part of the standard: analysis of the payload, the bit stream,
@@ -466,7 +466,7 @@ analyze_data(Requests, EccLevel) ->
     case lists:flatmap(fun(Group) -> fitting_versions(Checked, Group, EccLevel) end,
                        ?CCI_SIZE) of
         [AnalysisInfo|_] -> AnalysisInfo;
-        [] -> error({qrcode, {too_much_data, EccLevel}})
+        [] -> error({too_much_data, EccLevel})
     end.
 
 
@@ -490,7 +490,7 @@ resolve(Requests, Options) ->
                 [AnalysisInfo|_] -> AnalysisInfo;
                 %% The payload does not fit even at the weakest level, so the
                 %% name of that level is what the caller is told about.
-                [] -> error({qrcode, {too_much_data, Version, lists:last(Levels)}})
+                [] -> error({too_much_data, Version, lists:last(Levels)})
             end
     end.
 
@@ -529,7 +529,7 @@ fit_at_version(Requests, Version, EccLevel) ->
 check_requests(Requests) when is_list(Requests), Requests =/= [] ->
     [check_request(Request) || Request <- Requests];
 check_requests(Requests) ->
-    error({qrcode, {invalid_requests, Requests}}).
+    error({invalid_requests, Requests}).
 
 
 check_request({auto, Data}) when is_binary(Data) -> {auto, Data};
@@ -537,15 +537,15 @@ check_request({byte, Data}) when is_binary(Data) -> {byte, Data};
 check_request({numeric, Data}) when is_binary(Data) ->
     case first_out_of_mode(numeric, Data, 0) of
         none -> {numeric, Data};
-        Position -> error({qrcode, {invalid_data_for_mode, numeric, Position}})
+        Position -> error({invalid_data_for_mode, numeric, Position})
     end;
 check_request({alphanumeric, Data}) when is_binary(Data) ->
     case first_out_of_mode(alphanumeric, Data, 0) of
         none -> {alphanumeric, Data};
-        Position -> error({qrcode, {invalid_data_for_mode, alphanumeric, Position}})
+        Position -> error({invalid_data_for_mode, alphanumeric, Position})
     end;
 check_request(Request) ->
-    error({qrcode, {invalid_request, Request}}).
+    error({invalid_request, Request}).
 
 
 first_out_of_mode(_Mode, <<>>, _Position) -> none;

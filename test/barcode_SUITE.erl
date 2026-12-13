@@ -48,7 +48,7 @@ rejected() ->
      {bar_itf_14,            <<"0000000000000">>,   incorrect_text},
      {bar_pdf417,            long_text(),          incorrect_text},
      {bar_qrcode,            binary:copy(<<"1">>, 8000),
-                             {qrcode, {too_much_data, h}}}].
+                             {too_much_data, h}}].
 
 %% Outside the 0..127 charset of Code 128, built rather than written: the
 %% point is its codepoint, not the encoding of this source file.

@@ -36,10 +36,6 @@ The library is a set of coders, one per kind of code, plus a writer of
 PNG files.  A coder is asked for a picture of the code and answers with
 its size and with the picture itself; the writer turns that into a file.
 
-```bash
-rebar3 shell
-```
-
 ```erlang
 %% a code128 symbol of a text, as a bitmap of 198 by 30 modules
 1> bar_code128:encode(<<"Hello, world!">>, #{}).
@@ -78,18 +74,6 @@ follows:
   if the text does not fit, that is reported instead.
 
 Other codes have no settings yet.
-
-When the text does not fit or cannot be encoded
------------------------------------------------
-
-A code reports the problem as an error.  The linear codes answer with
-`incorrect_text`.  The QR code names itself and the reason:
-
-```erlang
-{qrcode, {invalid_option, ecc_level, x}}   % a setting has a bad value
-{qrcode, {too_much_data, 2, l}}            % the text is longer than the
-                                           % chosen code can carry
-```
 
 Tests
 -----
