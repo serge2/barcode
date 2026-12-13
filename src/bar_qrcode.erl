@@ -55,13 +55,15 @@
 -type cci_widths() :: #{mode() => pos_integer()}.
 
 -type analysis_info() :: #{version => version(),
+                           ecc_level => ecc_level(),
                            max_bits => pos_integer(),
                            ecc_spec => ecc_spec(),
                            plan => [request()],
                            bits => pos_integer()}.
 
 -type options() :: #{
-                     ecc_level => ecc_level(),              % Default - m
+                     ecc_level => ecc_level(),              % Default - h, see resolve/2
+                     version => version(),                  % Default - the smallest fitting one
                      quiet_zone_size => non_neg_integer()   % Default - 4
                     }.
 
@@ -376,8 +378,9 @@ encode(Data, Options) ->
   Requests :: [request()], Options :: options(), Width :: pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
 encode_segments(Requests, Options) ->
-    #{ecc_level := EccLevel, quiet_zone_size := QuietZoneSize} = parse_options(Options),
-    {Version, Codewords} = encode_payload(Requests, EccLevel),   % 8.4-8.8
+    Parsed = parse_options(Options),
+    #{quiet_zone_size := QuietZoneSize} = Parsed,
+    {EccLevel, Version, Codewords} = encode_payload(Requests, Parsed),   % 7.4.1-7.4.11
     Matrix = place_modules(Version, Codewords),                  % 8.9
     {MaskType, Masked} = apply_best_mask(Matrix, Version),       % 8.8
     Bitmap = render(Masked, Version, EccLevel, MaskType, QuietZoneSize),
@@ -391,12 +394,15 @@ encode_segments(Requests, Options) ->
 -spec parse_options(options()) -> options() | no_return().
 parse_options(Options) ->
     maps:fold(fun(Key, Value, Acc) -> check_option(Key, Value, Acc) end,
-              #{ecc_level => m, quiet_zone_size => 4}, Options).
+              #{ecc_level => undefined, version => undefined, quiet_zone_size => 4},
+              Options).
 
 
 check_option(ecc_level, Value, Acc) when Value =:= l; Value =:= m;
                                          Value =:= q; Value =:= h ->
     Acc#{ecc_level => Value};
+check_option(version, Value, Acc) when is_integer(Value), Value >= 1, Value =< 40 ->
+    Acc#{version => Value};
 check_option(quiet_zone_size, Value, Acc) when is_integer(Value), Value >= 0 ->
     Acc#{quiet_zone_size => Value};
 check_option(Key, Value, _Acc) ->
@@ -406,13 +412,14 @@ check_option(Key, Value, _Acc) ->
 %% The data part of the standard: analysis of the payload, the bit stream,
 %% padding, error correction and interleaving.  Everything version related
 %% stays inside this function.
--spec encode_payload([request()], ecc_level()) -> {version(), binary()} | no_return().
-encode_payload(Requests, EccLevel) ->
-    #{version := Version, max_bits := MaxBits, ecc_spec := EccSpec, plan := Plan} =
-        analyze_data(Requests, EccLevel),
+-spec encode_payload([request()], options()) ->
+    {ecc_level(), version(), binary()} | no_return().
+encode_payload(Requests, Options) ->
+    #{version := Version, max_bits := MaxBits, ecc_spec := EccSpec,
+      plan := Plan, ecc_level := EccLevel} = resolve(Requests, Options),
     Bitstream = plan_to_bits(Plan, Version, MaxBits),
     Blocks = generate_ecc_blocks(pad_to_capacity(Bitstream, MaxBits), EccSpec),
-    {Version, merge_blocks(Blocks)}.
+    {EccLevel, Version, merge_blocks(Blocks)}.
 
 
 %% A matrix of the symbol of the given version with the data codewords
@@ -453,6 +460,58 @@ analyze_data(Requests, EccLevel) ->
                        ?CCI_SIZE) of
         [AnalysisInfo|_] -> AnalysisInfo;
         [] -> error({qrcode, {too_much_data, EccLevel}})
+    end.
+
+
+%% 5.5: how the version and the recovery level are settled.  A pinned
+%% version is never raised, an unpinned recovery level is pushed to the best
+%% one that still fits, and with nothing pinned the highest level `h' and the
+%% smallest fitting version are used.
+-spec resolve(Requests, Options) -> AnalysisInfo | no_return() when
+    Requests :: [request()], Options :: options(), AnalysisInfo :: analysis_info().
+resolve(Requests, Options) ->
+    Checked = check_requests(Requests),
+    Level = maps:get(ecc_level, Options),
+    case maps:get(version, Options) of
+        undefined ->
+            analyze_data(Checked, resolve_level(Level));
+        Version ->
+            Levels = levels_to_try(Level),
+            case [Info || Candidate <- Levels,
+                          Info <- [fit_at_version(Checked, Version, Candidate)],
+                          Info =/= undefined] of
+                [AnalysisInfo|_] -> AnalysisInfo;
+                %% The payload does not fit even at the weakest level, so the
+                %% name of that level is what the caller is told about.
+                [] -> error({qrcode, {too_much_data, Version, lists:last(Levels)}})
+            end
+    end.
+
+
+%% The level to use when the caller did not name one.
+resolve_level(undefined) -> h;
+resolve_level(Level) -> Level.
+
+
+%% The levels tried for a pinned version, the strongest recovery first, so
+%% that an unnamed level becomes the best one the payload still fits into.
+levels_to_try(undefined) -> [h, q, m, l];
+levels_to_try(Level) -> [Level].
+
+
+%% The analysis of the payload inside one version, or undefined when the
+%% payload does not fit into it.
+-spec fit_at_version([request()], version(), ecc_level()) ->
+    analysis_info() | undefined.
+fit_at_version(Requests, Version, EccLevel) ->
+    Cci = cci(Version),
+    Plan = plan_segments(Requests, Cci),
+    case {total_bits(Plan, Cci), lists:keyfind({Version, EccLevel}, 1, ?CAPACITY)} of
+        {TotalBits, {_, {MaxBits, EccSpec}}} when TotalBits =< MaxBits ->
+            #{version => Version, ecc_level => EccLevel, max_bits => MaxBits,
+              ecc_spec => EccSpec, plan => Plan};
+        _ ->
+            undefined
     end.
 
 
@@ -511,20 +570,26 @@ plan_segments(Requests, Cci) ->
                 end, Requests).
 
 
+-spec fitting_versions([request()], tuple(), ecc_level()) -> [analysis_info()].
 fitting_versions(Requests, Group, EccLevel) ->
     Cci = cci_map(Group),
     Plan = plan_segments(Requests, Cci),
-    TotalBits = lists:sum([segment_bits(Mode, chars(Mode, Data), Cci)
-                           || {Mode, Data} <- Plan]),
+    TotalBits = total_bits(Plan, Cci),
     {StartVersion, FinishVersion, _Digit, _AlphaNum, _Byte, _Kanji} = Group,
     lists:flatten(
       [case lists:keyfind({Version, EccLevel}, 1, ?CAPACITY) of
            {_, {MaxBits, EccSpec}} when TotalBits =< MaxBits ->
-               [#{version => Version, max_bits => MaxBits,
+               [#{version => Version, ecc_level => EccLevel, max_bits => MaxBits,
                   ecc_spec => EccSpec, plan => Plan}];
            _ ->
                []
         end || Version <- lists:seq(StartVersion, FinishVersion)]).
+
+
+%% Bits the planned segments take in the data stream of a version group.
+total_bits(Plan, Cci) ->
+    lists:sum([segment_bits(Mode, chars(Mode, Data), Cci)
+               || {Mode, Data} <- Plan]).
 
 
 %% The character count indicator widths of the version group (7.4.1 Table 3)

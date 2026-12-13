@@ -129,7 +129,35 @@ invalid_options(_Config) ->
       end,
       [#{ecc_level => x}, #{ecc_level => <<"m">>}, #{quiet_zone_size => -1},
        #{quiet_zone_size => 2.5}, #{quiet_zone_size => <<"4">>},
-       #{ecl_level => h}, #{mode => byte}]).
+       #{ecl_level => h}, #{mode => byte},
+       #{version => 0}, #{version => 41}, #{version => <<"1">>},
+       #{version => 1.5}]).
+
+
+%% 5.4: the version and the level of the symbol.  A pinned version is never
+%% raised: either the payload fits at the requested level, or the data is too
+%% much.  Without a level the strongest one that still fits is chosen.
+
+version_option(_Config) ->
+    Digits = fun(N) -> binary:copy(<<"1">>, N) end,
+    Width = fun(Payload, Options) ->
+                    {W, _H, _B} = bar_qrcode:encode(Payload, Options),
+                    W
+            end,
+    %% No version: the smallest one that fits, at level h by default.
+    ?assertEqual(29, Width(Digits(90), #{})),                    % v5 at h
+    ?assertEqual(33, Width(Digits(90), #{ecc_level => l})),      % v3 at l
+    %% The version is pinned, the level is chosen as strong as possible.
+    ?assertEqual(29, Width(Digits(33), #{version => 1})),        % 33 digits fit v1 at l
+    ?assertEqual(29, Width(Digits(41), #{version => 1})),        % the capacity of v1 at l
+    ?assertEqual(45, Width(Digits(42), #{version => 5})),        % v5, no level asked
+    %% The version is pinned together with a level: no silent raise.
+    ?assertEqual({qrcode, {too_much_data, 1, h}},
+                 reason(fun() -> bar_qrcode:encode(Digits(33), #{version => 1,
+                                                                ecc_level => h}) end)),
+    %% Not even the weakest level of the pinned version takes the payload.
+    ?assertEqual({qrcode, {too_much_data, 2, l}},
+                 reason(fun() -> bar_qrcode:encode(Digits(78), #{version => 2}) end)).
 
 quiet_zone_is_blank(_Config) ->
     lists:foreach(
@@ -213,10 +241,12 @@ rs_reference_vectors(_Config) ->
       end, ?QRCODE_RS_VECTORS).
 
 %% The public entry point still has to produce a valid PNG of the right size.
+%% The default recovery level is h, and 13 byte-mode signs only fit version 2
+%% at that level, hence a 25 modules wide symbol plus the quiet zone.
 png_output(_Config) ->
     PNG = barcode:encode_to_png(qrcode, <<"Hello, world!">>),
     <<137, 80, 78, 71, 13, 10, 26, 10, _:32, "IHDR", Width:32, Height:32, _/binary>> = PNG,
-    ?assertEqual({29, 29}, {Height, Width}).
+    ?assertEqual({33, 33}, {Height, Width}).
 
 
 %% The capacities of the numeric and of the alphanumeric mode are checked at
