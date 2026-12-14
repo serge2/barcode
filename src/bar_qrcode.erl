@@ -12,13 +12,13 @@
 % Mixed mode  - yes, the data is a list of mode tagged segments
 % Extended channel intertretations (ECI) - no
 % Structured append mode  - yes
-% FNC1  - no
+% FNC1  - yes, the first position indicator of GS1 formatting
 
 -export([
          encode/2,
          %% The stages below are exported for the test suite only: every one
          %% of them is checked against the standard on its own.
-         analyze_data/2,
+         analyze_data/3,
          make_parts/2,
          parse_options/1,
          plan_to_bits/3,
@@ -38,11 +38,12 @@
 -type version() :: 1..40.
 -type ecc_spec() :: [{BlocksNum :: pos_integer(), TotalSize :: pos_integer(), DataSize :: pos_integer()}].
 
-%% Data encoding modes of 5.4.10, Table 2.  Kanji is not implemented yet,
-%% but the mode is named here so the segment type does not change when it
-%% is added.
+%% Mode indicators of 5.4.10, Table 2.  Kanji is not implemented yet, but the
+%% mode is named here so the segment type does not change when it is added.
 -type mode() :: numeric | alphanumeric | byte.
 
+%% A piece of data with the mode it has to be encoded in.  `auto' asks the
+%% encoder to choose the mode, possibly switching it inside the piece.
 %% A piece of data with the mode it has to be encoded in.  `auto' asks the
 %% encoder to choose the mode, possibly switching it inside the piece.
 -type request() :: {mode() | auto, binary()}.
@@ -52,7 +53,14 @@
 
 %% The character count indicator width in bits for every mode of a version
 %% group (7.4.1, Table 3).
--type cci_widths() :: #{mode() => pos_integer()}.
+%% The width of the character count indicator of a mode, zero for a mode
+%% indicator that carries no characters at all.
+%% The payload seen through one version's tables: its segments, the widths of
+%% the character count indicators they were planned against, and the bits the
+%% settings reserve in front of the data of a symbol.
+-type planned() :: {[segment()], cci_widths(), non_neg_integer()}.
+
+-type cci_widths() :: #{mode() => non_neg_integer()}.
 
 -type analysis_info() :: #{version => version(),
                            ecc_level => ecc_level(),
@@ -88,7 +96,8 @@
                      ecc_level => ecc_level() | undefined,     % Default - h, see resolve/2
                      version => version() | undefined,         % Default - the smallest fitting one
                      quiet_zone_size => non_neg_integer(),     % Default - 4
-                     structured => boolean()                   % Default - false
+                     structured => boolean(),                  % Default - false
+                     fnc1 => boolean()                         % Default - false
                     }.
 
 
@@ -446,7 +455,7 @@ encode(Segments, Options) when is_list(Segments) ->
 parse_options(Options) ->
     maps:fold(fun(Key, Value, Acc) -> check_option(Key, Value, Acc) end,
               #{ecc_level => undefined, version => undefined,
-                quiet_zone_size => 4, structured => false},
+                quiet_zone_size => 4, structured => false, fnc1 => false},
               Options).
 
 
@@ -459,6 +468,8 @@ check_option(quiet_zone_size, Value, Acc) when is_integer(Value), Value >= 0 ->
     Acc#{quiet_zone_size => Value};
 check_option(structured, Value, Acc) when Value =:= true; Value =:= false ->
     Acc#{structured => Value};
+check_option(fnc1, Value, Acc) when Value =:= true; Value =:= false ->
+    Acc#{fnc1 => Value};
 check_option(Key, Value, _Acc) ->
     error({invalid_option, Key, Value}).
 
@@ -470,9 +481,19 @@ check_option(Key, Value, _Acc) ->
 -spec make_parts([request()], options()) -> [part()] | no_return().
 make_parts(Requests, #{structured := false} = Options) ->
     Info = resolve(Requests, Options),
-    [Info#{header => <<>>, data_bits => maps:get(max_bits, Info)}];
+    Prefix = prefix(Options),
+    [Info#{header => Prefix,
+           data_bits => maps:get(max_bits, Info) - bit_size(Prefix)}];
 make_parts(Requests, Options) ->
     structured_parts(Requests, Options).
+
+
+%% The bits a symbol carries in front of its data because of the settings, as
+%% the header of the part that owns them.  GS1 formatting (11.3) asks for the
+%% FNC1 mode indicator at the first position of the data; like the header of a
+%% set it belongs to every symbol and is not a segment of the message.
+prefix(#{fnc1 := true}) -> ?MI_FNC1_FIRST_POSITION;
+prefix(_Options) -> <<>>.
 
 
 %% Structured append of 9.5: the message keeps one mode plan for all its
@@ -480,20 +501,21 @@ make_parts(Requests, Options) ->
 %% same parity byte so that a reader can tell the parts of one message from
 %% the parts of two.
 -spec structured_parts([request()], options()) -> [part()] | no_return().
-structured_parts(Requests, #{version := Version, ecc_level := Level} = _Options)
+structured_parts(Requests, #{version := Version, ecc_level := Level} = Options)
   when Version =/= undefined ->
     Checked = check_requests(Requests),
     Parity = parity_of(Checked),
     Tried = [Parts || Try <- levels_to_try(Level),
-                      Parts <- [parts_at_version(Checked, Parity, Version, Try)],
+                      Parts <- [parts_at_version(Checked, Parity, Version, Try, Options)],
                       Parts =/= undefined],
     case Tried of
         %% Data that turns out to fit into one symbol is a plain code: the
         %% caller asked for a set, the analysis said one is enough, and a
         %% single symbol carrying a set header would only look stranger.
         [[Part]|_] ->
-            [Part#{header => <<>>,
-                   data_bits => maps:get(max_bits, Part)}];
+            Prefix = prefix(Options),
+            [Part#{header => Prefix,
+                   data_bits => maps:get(max_bits, Part) - bit_size(Prefix)}];
         [Parts|_] ->
             Parts;
         [] ->
@@ -509,21 +531,23 @@ structured_parts(_Requests, _Options) ->
 
 %% The parts of one message at one version and level, or undefined when the
 %% message does not fit into a set the standard can describe.
--spec parts_at_version([request()], byte(), version(), ecc_level()) ->
+-spec parts_at_version([request()], byte(), version(), ecc_level(), options()) ->
     [part()] | undefined.
-parts_at_version(Requests, Parity, Version, Level) ->
+parts_at_version(Requests, Parity, Version, Level, Options) ->
+    Prefix = prefix(Options),
     case lists:keyfind({Version, Level}, 1, ?CAPACITY) of
         {_, {MaxBits, EccSpec}} ->
             Cci = cci(Version),
             Plan = plan_segments(Requests, Cci),
-            Budget = MaxBits - ?STRUCTURED_HEADER_BITS,
+            Budget = MaxBits - ?STRUCTURED_HEADER_BITS - bit_size(Prefix),
             case split_plan(Plan, Cci, Budget) of
                 {Split, []} when length(Split) =< ?MAX_PARTS ->
                     Total = length(Split),
                     [#{version => Version, ecc_level => Level,
                        max_bits => MaxBits, data_bits => Budget,
                        ecc_spec => EccSpec, plan => PlanOfPart,
-                       header => structured_header(Position, Total, Parity)}
+                       header => <<(structured_header(Position, Total, Parity))/bitstring,
+                                   Prefix/bitstring>>}
                      || {Position, PlanOfPart} <- lists:zip(lists:seq(0, Total - 1), Split)];
                 %% a leftover means the message needs more parts than the
                 %% 4 bits of the sequence indicator can number
@@ -667,11 +691,11 @@ render(Matrix, Version, EccLevel, MaskType, QuietZoneSize) ->
 %% The smallest version in which the payload fits at the requested level.
 %% The groups of ?CCI_SIZE are ordered by version, so the first fitting
 %% candidate is the version we want.
--spec analyze_data(Requests, EccLevel) -> AnalysisInfo | no_return() when
-    Requests :: [request()], EccLevel :: ecc_level(), AnalysisInfo :: analysis_info().
-analyze_data(Requests, EccLevel) ->
+-spec analyze_data([request()], options(), ecc_level()) ->
+    analysis_info() | no_return().
+analyze_data(Requests, Options, EccLevel) ->
     Checked = check_requests(Requests),
-    case lists:flatmap(fun(Group) -> fitting_versions(Checked, Group, EccLevel) end,
+    case lists:flatmap(fun(Group) -> fitting_versions(Checked, Group, EccLevel, Options) end,
                        ?CCI_SIZE) of
         [AnalysisInfo|_] -> AnalysisInfo;
         [] -> error({too_much_data, EccLevel})
@@ -682,18 +706,17 @@ analyze_data(Requests, EccLevel) ->
 %% version is never raised, an unpinned recovery level is pushed to the best
 %% one that still fits, and with nothing pinned the highest level `h' and the
 %% smallest fitting version are used.
--spec resolve(Requests, Options) -> AnalysisInfo | no_return() when
-    Requests :: [request()], Options :: options(), AnalysisInfo :: analysis_info().
+-spec resolve([request()], options()) -> analysis_info() | no_return().
 resolve(Requests, Options) ->
     Checked = check_requests(Requests),
     Level = maps:get(ecc_level, Options),
     case maps:get(version, Options) of
         undefined ->
-            analyze_data(Checked, resolve_level(Level));
+            analyze_data(Checked, Options, resolve_level(Level));
         Version ->
             Levels = levels_to_try(Level),
             case [Info || Candidate <- Levels,
-                          Info <- [fit_at_version(Checked, Version, Candidate)],
+                          Info <- [fit_at_version(Checked, Version, Candidate, Options)],
                           Info =/= undefined] of
                 [AnalysisInfo|_] -> AnalysisInfo;
                 %% The payload does not fit even at the weakest level, so the
@@ -716,18 +739,13 @@ levels_to_try(Level) -> [Level].
 
 %% The analysis of the payload inside one version, or undefined when the
 %% payload does not fit into it.
--spec fit_at_version([request()], version(), ecc_level()) ->
+%% The payload planned for one version, and the analysis of that plan inside
+%% it.  This is the only place where a plan is compared with the capacity of a
+%% version.
+-spec fit_at_version([request()], version(), ecc_level(), options()) ->
     analysis_info() | undefined.
-fit_at_version(Requests, Version, EccLevel) ->
-    Cci = cci(Version),
-    Plan = plan_segments(Requests, Cci),
-    case {total_bits(Plan, Cci), lists:keyfind({Version, EccLevel}, 1, ?CAPACITY)} of
-        {TotalBits, {_, {MaxBits, EccSpec}}} when TotalBits =< MaxBits ->
-            #{version => Version, ecc_level => EccLevel, max_bits => MaxBits,
-              ecc_spec => EccSpec, plan => Plan};
-        _ ->
-            undefined
-    end.
+fit_at_version(Requests, Version, EccLevel, Options) ->
+    fit(planned(Requests, cci(Version), Options), Version, EccLevel).
 
 
 %% Data of an explicitly requested mode has to be in the character set of
@@ -785,20 +803,36 @@ plan_segments(Requests, Cci) ->
                 end, Requests).
 
 
--spec fitting_versions([request()], tuple(), ecc_level()) -> [analysis_info()].
-fitting_versions(Requests, Group, EccLevel) ->
-    Cci = cci_map(Group),
-    Plan = plan_segments(Requests, Cci),
-    TotalBits = total_bits(Plan, Cci),
+%% The same for a group of versions: they share the widths of the character
+%% count indicators, so the payload is planned once and judged version by
+%% version after that.
+-spec fitting_versions([request()], tuple(), ecc_level(), options()) ->
+    [analysis_info()].
+fitting_versions(Requests, Group, EccLevel, Options) ->
+    Planned = planned(Requests, cci_map(Group), Options),
     {StartVersion, FinishVersion, _Digit, _AlphaNum, _Byte, _Kanji} = Group,
-    lists:flatten(
-      [case lists:keyfind({Version, EccLevel}, 1, ?CAPACITY) of
-           {_, {MaxBits, EccSpec}} when TotalBits =< MaxBits ->
-               [#{version => Version, ecc_level => EccLevel, max_bits => MaxBits,
-                  ecc_spec => EccSpec, plan => Plan}];
-           _ ->
-               []
-        end || Version <- lists:seq(StartVersion, FinishVersion)]).
+    [Info || Version <- lists:seq(StartVersion, FinishVersion),
+            Info <- [fit(Planned, Version, EccLevel)],
+            Info =/= undefined].
+
+
+%% The payload as far as any version can be judged by it: the segments, the
+%% widths they were planned against, and the bits the settings take from the
+%% data of every symbol.
+-spec planned([request()], cci_widths(), options()) -> planned().
+planned(Requests, Cci, Options) ->
+    {plan_segments(Requests, Cci), Cci, bit_size(prefix(Options))}.
+
+%% Does the planned payload fit into one version at one level?
+-spec fit(planned(), version(), ecc_level()) -> analysis_info() | undefined.
+fit({Plan, Cci, Reserved}, Version, EccLevel) ->
+    case {total_bits(Plan, Cci), lists:keyfind({Version, EccLevel}, 1, ?CAPACITY)} of
+        {TotalBits, {_, {MaxBits, EccSpec}}} when TotalBits + Reserved =< MaxBits ->
+            #{version => Version, ecc_level => EccLevel, max_bits => MaxBits,
+              ecc_spec => EccSpec, plan => Plan};
+        _ ->
+            undefined
+    end.
 
 
 %% Bits the planned segments take in the data stream of a version group.
@@ -830,8 +864,9 @@ payload_bits(byte, Chars) ->
     Chars * 8.
 
 
-%% The number of characters of the data.  It is the byte size in every mode
-%% implemented so far; kanji will count differently.
+%% The number of characters of the data: the byte size in every mode
+%% implemented so far, zero in a mode indicator that carries none, and
+%% different again once kanji counts characters instead of bytes.
 chars(_Mode, Data) -> byte_size(Data).
 
 

@@ -65,6 +65,7 @@ Settings of the QR code
 | `version`         | 1..40                  | the smallest version that fits |
 | `quiet_zone_size` | modules, 0 and up      | 4                              |
 | `structured`      | `true`, `false`        | `false`                        |
+| `fnc1`            | `true`, `false`        | `false`                        |
 
 The version of a QR code and its error correction level are chosen as
 follows:
@@ -91,6 +92,13 @@ Symbols = bar_qrcode:encode(LongText, #{structured => true, version => 4}),
 [list(png:save("qr" ++ integer_to_list(N) ++ ".png", W, H, B, grayscale, 1))
  || {N, {W,H,B}} <- lists:zip(lists:seq(1, length(Symbols)), Symbols)].
 ```
+
+`fnc1 => true` puts the FNC1 mode indicator at the start of the code: it
+tells a reader to read the characters that follow as GS1 data elements.  A
+set carries it in every one of its symbols, not only in the first one, and
+it takes four bits of the data of every symbol.  The library writes the
+indicator only: it does not know the table of application identifiers and
+does not check your text against it.
 
 Other codes have no settings yet.
 

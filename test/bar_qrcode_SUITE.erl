@@ -29,7 +29,12 @@
          structured_header_of_a_part/1,
          structured_parity/1,
          structured_errors/1,
-         structured_single_is_plain/1]).
+         structured_single_is_plain/1,
+         fnc1_first_position/1,
+         fnc1_of_every_part/1,
+         fnc1_costs_four_bits/1,
+         fnc1_switch/1,
+         fnc1_not_a_segment/1]).
 
 -include_lib("stdlib/include/assert.hrl").
 
@@ -87,7 +92,12 @@ all() ->
      structured_header_of_a_part,
      structured_parity,
      structured_errors,
-     structured_single_is_plain].
+     structured_single_is_plain,
+     fnc1_first_position,
+     fnc1_of_every_part,
+     fnc1_costs_four_bits,
+     fnc1_switch,
+     fnc1_not_a_segment].
 
 suite() ->
     [].
@@ -191,10 +201,54 @@ structured_single_is_plain(_Config) ->
     ?assertEqual(encode(Data, #{version => 4}),
                  hd(bar_qrcode:encode(Data, #{structured => true, version => 4}))).
 
+%% GS1 formatting (11.3): FNC1 stands at the first position of the data and
+%% is 0101.  Like the header of a set it is not a segment of the message, so
+%% the setting is what puts it there, and it belongs to every symbol.
+fnc1_first_position(_Config) ->
+    [Part] = bar_qrcode:make_parts([{auto, <<"HELLO WORLD">>}],
+                                   parse(#{fnc1 => true})),
+    ?assertEqual(<<2#0101:4>>, maps:get(header, Part)),
+    ?assertEqual([{alphanumeric, <<"HELLO WORLD">>}], maps:get(plan, Part)),
+    [Plain] = bar_qrcode:make_parts([{auto, <<"HELLO WORLD">>}], parse(#{})),
+    ?assertEqual(<<>>, maps:get(header, Plain)).
+
+%% Every symbol of a set names FNC1 in its own header: the header says what
+%% the symbol holds, and a reader meeting one symbol of the set has to see it.
+fnc1_of_every_part(_Config) ->
+    Parts = bar_qrcode:make_parts([{auto, binary:copy(<<"a quick brown fox">>, 8)}],
+                                  parse(#{fnc1 => true, structured => true,
+                                         version => 2})),
+    ?assert(length(Parts) > 1),
+    lists:foreach(fun(Part) ->
+                          ?assertMatch(<<_:20, 2#0101:4>>, maps:get(header, Part))
+                  end,
+                  Parts).
+
+%% FNC1 is paid for out of the data of every symbol, four bits each.
+fnc1_costs_four_bits(_Config) ->
+    Data = [{auto, <<"a quick brown fox jumps over the lazy dog">>}],
+    Plain = hd(bar_qrcode:make_parts(Data, parse(#{structured => true, version => 2}))),
+    With = hd(bar_qrcode:make_parts(Data, parse(#{fnc1 => true, structured => true,
+                                                  version => 2}))),
+    ?assertEqual(maps:get(data_bits, Plain) - 4, maps:get(data_bits, With)).
+
+%% The setting is a switch, and a wrong value is refused.
+fnc1_switch(_Config) ->
+    ?assertException(error, {invalid_option, fnc1, yes}, parse(#{fnc1 => yes})).
+
+%% A mode indicator is not a piece of data: the list of segments carries data
+%% only, so a marker named there is refused.
+fnc1_not_a_segment(_Config) ->
+    ?assertException(error, {invalid_request, {fnc1, <<>>}},
+                     encode_segments([{fnc1, <<>>}, {numeric, <<"1234">>}], #{})).
+
 %% The options as the coder itself parses them: the tests above look inside
 %% the parts, which the public entry point does not hand out.
 parse(Options) ->
     bar_qrcode:parse_options(Options).
+
+plan_to_bits(Plan, Version, DataBits) ->
+    bar_qrcode:plan_to_bits(Plan, Version, DataBits).
 
 
 
@@ -442,7 +496,7 @@ sign_of(alphanumeric) -> $A.
 %% {Version, [Codeword]} of the data before the recovery coding.
 data_codewords(Mode, Level, Data) ->
     #{version := Version, max_bits := MaxBits, plan := Plan} =
-        bar_qrcode:analyze_data([{Mode, Data}], Level),
+                bar_qrcode:analyze_data([{Mode, Data}], parse(#{}), Level),
     {Version,
      binary_to_list(bar_qrcode:pad_to_capacity(
                        bar_qrcode:plan_to_bits(Plan, Version, MaxBits), MaxBits))}.
@@ -455,7 +509,7 @@ reason(F) ->
 
 %% The segments the automatic mode has chosen.
 plan_of(Data, Level) ->
-    #{plan := Plan} = bar_qrcode:analyze_data([{auto, Data}], Level),
+        #{plan := Plan} = bar_qrcode:analyze_data([{auto, Data}], parse(#{}), Level),
     Plan.
 
 %% Module value (1 = dark) at row Row, column Col of a W-modules wide bitmap.
