@@ -62,11 +62,23 @@ long_text() -> binary:copy(<<"Hello, world! ">>, 200).
 -spec all() -> [atom()].
 all() -> [symbol_shape, png_of_every_coder, incorrect_text].
 
+%% A coder answers with one symbol, or with the list of the symbols a
+%% message is carried by: the QR coder already answers that way, the others
+%% will when they learn to split a message.  The contract cases below look at
+%% the first symbol of whatever a coder answers.
+-spec first(module(), binary()) -> {pos_integer(), pos_integer(), bitstring()}.
+first(Coder, Text) ->
+    case Coder:encode(Text, #{}) of
+        {W, H, Bitmap} -> {W, H, Bitmap};
+        [Symbol|_] -> Symbol
+    end.
+
+
 -spec symbol_shape(list()) -> ok.
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Coder, Text, Width, Height}) ->
-              {ReportedWidth, ReportedHeight, Bitmap} = Coder:encode(Text, #{}),
+              {ReportedWidth, ReportedHeight, Bitmap} = first(Coder, Text),
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               %% The bitmap has to be exactly what the reported shape says:
               %% anything else makes the image writer cut rows or invent them.
@@ -78,7 +90,7 @@ symbol_shape(_Config) ->
 png_of_every_coder(_Config) ->
     lists:foreach(
       fun({Coder, Text, Width, Height}) ->
-              {W, H, Bitmap} = Coder:encode(Text, #{}),
+              {W, H, Bitmap} = first(Coder, Text),
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),

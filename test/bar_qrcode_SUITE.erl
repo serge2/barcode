@@ -24,7 +24,12 @@
          mask_patterns/1,
          mask_application/1,
          rs_reference_vectors/1,
-         png_output/1]).
+         png_output/1,
+         structured_set_is_split/1,
+         structured_header_of_a_part/1,
+         structured_parity/1,
+         structured_errors/1,
+         structured_single_is_plain/1]).
 
 -include_lib("stdlib/include/assert.hrl").
 
@@ -77,7 +82,12 @@ all() ->
      mask_patterns,
      mask_application,
      rs_reference_vectors,
-     png_output].
+     png_output,
+     structured_set_is_split,
+     structured_header_of_a_part,
+     structured_parity,
+     structured_errors,
+     structured_single_is_plain].
 
 suite() ->
     [].
@@ -89,6 +99,19 @@ init_per_suite(Config) ->
 end_per_suite(_Config) ->
     ok.
 
+%% The coder answers with the list of the symbols a message is carried by.
+%% A case that wants one symbol takes it out of that list here, so that the
+%% cases below stay about the symbol and not about the shape of the answer.
+-spec encode(binary(), map()) -> {pos_integer(), pos_integer(), bitstring()}.
+encode(Data, Options) ->
+    [Symbol] = bar_qrcode:encode(Data, Options),
+    Symbol.
+
+-spec encode_segments([tuple()], map()) -> {pos_integer(), pos_integer(), bitstring()}.
+encode_segments(Segments, Options) ->
+    [Symbol] = bar_qrcode:encode(Segments, Options),
+    Symbol.
+
 init_per_testcase(_Case, Config) ->
     Config.
 
@@ -98,6 +121,82 @@ end_per_testcase(_Case, _Config) ->
 %%%===================================================================
 %%% Test cases
 %%%===================================================================
+%%%===================================================================
+%%% Structured append (9.5)
+%%%===================================================================
+
+%% A message too big for one symbol becomes a set: more than one symbol, all
+%% of them of the same size, and the data of the parts is the original
+%% message cut into consecutive pieces.
+structured_set_is_split(_Config) ->
+    Data = binary:copy(<<"Hello, world! ">>, 60),
+    Symbols = bar_qrcode:encode(Data, #{structured => true, version => 4}),
+    ?assert(length(Symbols) > 1),
+    Sizes = sets:size(sets:from_list([{W, H} || {W, H, _} <- Symbols])),
+    ?assertEqual(1, Sizes),
+    Parts = bar_qrcode:make_parts([{auto, Data}],
+                                  parse(#{structured => true, version => 4})),
+    Reassembled = iolist_to_binary(
+                    [[Datum || {_Mode, Datum} <- maps:get(plan, Part)]
+                     || Part <- Parts]),
+    ?assertEqual(Data, Reassembled).
+
+%% The header of a part (9.5): the mode 0011, the position of the part, one
+%% less than the number of the parts, and the parity byte.
+structured_header_of_a_part(_Config) ->
+    Data = binary:copy(<<"0123456789">>, 40),
+    Parts = bar_qrcode:make_parts([{auto, Data}],
+                                  parse(#{structured => true, version => 4})),
+    Total = length(Parts),
+    ?assert(Total > 1),
+    lists:foreach(
+      fun({Position, Part}) ->
+              ?assertMatch(<<2#0011:4, Position:4, Total1:4, _:8>>,
+                           maps:get(header, Part)),
+              <<_:4, _:4, Count:4, _:8>> = maps:get(header, Part),
+              ?assertEqual(Total - 1, Count)
+      end,
+      lists:zip(lists:seq(0, Total - 1), Parts)).
+
+%% The parity byte is the XOR of the bytes of the message before the split,
+%% and it is the same in every part.
+structured_parity(_Config) ->
+    Data = <<"a quick brown fox jumps over the lazy dog">>,
+    Parts = bar_qrcode:make_parts([{auto, Data}],
+                                  parse(#{structured => true, version => 2})),
+    ?assert(length(Parts) > 1),
+    Parity = lists:foldl(fun(Byte, Acc) -> Acc bxor Byte end, 0,
+                         binary_to_list(Data)),
+    lists:foreach(
+      fun(Part) ->
+              <<_:12, PartParity:8>> = maps:get(header, Part),
+              ?assertEqual(Parity, PartParity)
+      end,
+      Parts).
+
+%% Structured append needs a pinned version and says so when the message
+%% needs more parts than a set can number.
+structured_errors(_Config) ->
+    ?assertException(error, {invalid_option, version, undefined},
+                     bar_qrcode:encode(<<"small">>, #{structured => true})),
+    ?assertException(error, {too_much_data, 4, l},
+                     bar_qrcode:encode(binary:copy(<<"x">>, 4000),
+                                       #{structured => true, version => 4})).
+
+%% Data that turns out to fit into one symbol is coded plainly, even though
+%% the caller asked for a set: the answer is the one symbol, with no header
+%% of a set in it.
+structured_single_is_plain(_Config) ->
+    Data = <<"small">>,
+    ?assertEqual(encode(Data, #{version => 4}),
+                 hd(bar_qrcode:encode(Data, #{structured => true, version => 4}))).
+
+%% The options as the coder itself parses them: the tests above look inside
+%% the parts, which the public entry point does not hand out.
+parse(Options) ->
+    bar_qrcode:parse_options(Options).
+
+
 
 %% A wrong version means wrong recovery coding even if the picture looks fine,
 %% so the capacities of the standard are checked through the image size.
@@ -105,7 +204,7 @@ version_selection(_Config) ->
     lists:foreach(
       fun({Bytes, Level, Version}) ->
               Payload = binary:copy(<<"a">>, Bytes),
-              {W, H, _Bitmap} = bar_qrcode:encode(Payload, #{ecc_level => Level}),
+              {W, H, _Bitmap} = encode(Payload, #{ecc_level => Level}),
               Expected = 21 + 4 * (Version - 1) + 2 * 4,
               ?assertEqual({Expected, Expected}, {W, H},
                            [{comment, io_lib:format("~p bytes at level ~p should use "
@@ -116,7 +215,7 @@ version_selection(_Config) ->
 oversized_data(_Config) ->
     Payload = binary:copy(<<"a">>, 1274),
     ?assertException(error, {too_much_data, h},
-                     bar_qrcode:encode(Payload, #{ecc_level => h})).
+                     encode(Payload, #{ecc_level => h})).
 
 %% A wrong or an unknown option has to be reported, not replaced by a
 %% default: a silent default would produce a symbol the caller did not ask
@@ -125,7 +224,7 @@ invalid_options(_Config) ->
     lists:foreach(
       fun(Options) ->
               ?assertException(error, {invalid_option, _Key, _Value},
-                               bar_qrcode:encode(<<"1">>, Options))
+                               encode(<<"1">>, Options))
       end,
       [#{ecc_level => x}, #{ecc_level => <<"m">>}, #{quiet_zone_size => -1},
        #{quiet_zone_size => 2.5}, #{quiet_zone_size => <<"4">>},
@@ -141,7 +240,7 @@ invalid_options(_Config) ->
 version_option(_Config) ->
     Digits = fun(N) -> binary:copy(<<"1">>, N) end,
     Width = fun(Payload, Options) ->
-                    {W, _H, _B} = bar_qrcode:encode(Payload, Options),
+                    {W, _H, _B} = encode(Payload, Options),
                     W
             end,
     %% No version: the smallest one that fits, at level h by default.
@@ -153,16 +252,16 @@ version_option(_Config) ->
     ?assertEqual(45, Width(Digits(42), #{version => 5})),        % v5, no level asked
     %% The version is pinned together with a level: no silent raise.
     ?assertEqual({too_much_data, 1, h},
-                 reason(fun() -> bar_qrcode:encode(Digits(33), #{version => 1,
+                 reason(fun() -> encode(Digits(33), #{version => 1,
                                                                 ecc_level => h}) end)),
     %% Not even the weakest level of the pinned version takes the payload.
     ?assertEqual({too_much_data, 2, l},
-                 reason(fun() -> bar_qrcode:encode(Digits(78), #{version => 2}) end)).
+                 reason(fun() -> encode(Digits(78), #{version => 2}) end)).
 
 quiet_zone_is_blank(_Config) ->
     lists:foreach(
       fun(QZ) ->
-              {W, _H, Bitmap} = bar_qrcode:encode(<<"Hello, world!">>,
+              {W, _H, Bitmap} = encode(<<"Hello, world!">>,
                                                   #{quiet_zone_size => QZ}),
               Edge = lists:seq(0, QZ - 1) ++ lists:seq(W - QZ, W - 1),
               lists:foreach(
@@ -178,7 +277,7 @@ quiet_zone_is_blank(_Config) ->
       end, [1, 4, 8]).
 
 finder_patterns(_Config) ->
-    {W, _H, Bitmap} = bar_qrcode:encode(<<"Hello, world!">>, #{}),
+    {W, _H, Bitmap} = encode(<<"Hello, world!">>, #{}),
     lists:foreach(
       fun({Top, Left}) ->
               lists:foreach(
@@ -244,7 +343,7 @@ rs_reference_vectors(_Config) ->
 %% The default recovery level is h, and 13 byte mode signs only fit version 2
 %% at that level, hence a 25 modules wide symbol plus the quiet zone.
 png_output(_Config) ->
-    {Width, Height, Bitmap} = bar_qrcode:encode(<<"Hello, world!">>, #{}),
+    {Width, Height, Bitmap} = encode(<<"Hello, world!">>, #{}),
     PNG = png:bitmap_to_png(Width, Height, Bitmap, grayscale, 1),
     <<137, 80, 78, 71, 13, 10, 26, 10, _:32, "IHDR", Width:32, Height:32, _/binary>> = PNG,
     ?assertEqual({33, 33}, {Height, Width}).
@@ -258,7 +357,7 @@ mode_capacity(_Config) ->
       fun({Mode, Level, Count, Version}) ->
               Sign = sign_of(Mode),
               Payload = binary:copy(<<Sign>>, Count),
-              {W, _H, _B} = bar_qrcode:encode_segments([{Mode, Payload}],
+              {W, _H, _B} = encode_segments([{Mode, Payload}],
                                                        #{ecc_level => Level}),
               ?assertEqual(21 + 4 * (Version - 1) + 2 * ?QUIET_ZONE, W,
                            [{comment, io_lib:format("~p signs of ~p mode at level ~p must use "
@@ -275,7 +374,7 @@ cci_widths(_Config) ->
     lists:foreach(
       fun({Mode, Count, Version}) ->
               Sign = sign_of(Mode),
-              {W, _H, _B} = bar_qrcode:encode_segments(
+              {W, _H, _B} = encode_segments(
                               [{Mode, binary:copy(<<Sign>>, Count)}],
                               #{ecc_level => l, quiet_zone_size => 0}),
               ?assertEqual(21 + 4 * (Version - 1), W,
@@ -292,13 +391,13 @@ cci_widths(_Config) ->
 %% silently re-encoded in another mode (Table 2 of the standard).
 segment_errors(_Config) ->
     ?assertEqual({invalid_data_for_mode, numeric, 2},
-                 reason(fun() -> bar_qrcode:encode_segments([{numeric, <<"12a4">>}],
+                 reason(fun() -> encode_segments([{numeric, <<"12a4">>}],
                                                             #{ecc_level => m}) end)),
     ?assertEqual({invalid_data_for_mode, alphanumeric, 0},
-                 reason(fun() -> bar_qrcode:encode_segments([{alphanumeric, <<"hello">>}],
+                 reason(fun() -> encode_segments([{alphanumeric, <<"hello">>}],
                                                             #{ecc_level => m}) end)),
     ?assertEqual({invalid_request, {unknown, <<"x">>}},
-                 reason(fun() -> bar_qrcode:encode_segments([{unknown, <<"x">>}],
+                 reason(fun() -> encode_segments([{unknown, <<"x">>}],
                                                             #{ecc_level => m}) end)).
 
 %% In the automatic mode the boundaries between the character classes are
@@ -306,13 +405,13 @@ segment_errors(_Config) ->
 %% plan, and the mixed data is really split into several segments.
 auto_mode_switch(_Config) ->
     Payload = <<"AB1234567890AB1234567890AB1234567890!">>,
-    {W, _H, _B} = bar_qrcode:encode(Payload, #{ecc_level => m}),
+    {W, _H, _B} = encode(Payload, #{ecc_level => m}),
     Plan = plan_of(Payload, m),
     ?assertEqual(3, length(Plan),
                  [{comment, "the payload must be split into several segments"}]),
     ?assertEqual({alphanumeric, <<"AB1234567890AB1234567890AB">>}, hd(Plan)),
     ?assertEqual(21 + 4 * (2 - 1) + 2 * ?QUIET_ZONE, W),   % version 2
-    Explicit = bar_qrcode:encode_segments(Plan, #{ecc_level => m}),
+    Explicit = encode_segments(Plan, #{ecc_level => m}),
     ?assertEqual({W, _H, _B}, Explicit).
 
 %% The data codewords are compared with the vectors of

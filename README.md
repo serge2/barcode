@@ -47,10 +47,13 @@ its size and with the picture itself; the writer turns that into a file.
 ok
 ```
 
-A code that has settings takes them in the map:
+A code that has settings takes them in the map.  A QR code answers with
+the list of the symbols its text is carried by — one symbol when the text
+fits into one, more than one when it is carried by a set:
 
 ```erlang
-{W,H,B} = bar_qrcode:encode(<<"123456">>, #{ecc_level => l}).
+1> bar_qrcode:encode(<<"123456">>, #{ecc_level => l}).
+[{29,29,<<0,12,...>>}]
 ```
 
 Settings of the QR code
@@ -61,6 +64,7 @@ Settings of the QR code
 | `ecc_level`       | `l`, `m`, `q`, `h`     | `h`                            |
 | `version`         | 1..40                  | the smallest version that fits |
 | `quiet_zone_size` | modules, 0 and up      | 4                              |
+| `structured`      | `true`, `false`        | `false`                        |
 
 The version of a QR code and its error correction level are chosen as
 follows:
@@ -72,6 +76,21 @@ follows:
   into that size;
 - you name both — both are used.  The size is never quietly increased:
   if the text does not fit, that is reported instead.
+
+A single QR symbol holds at most a few hundred characters.  A longer text
+is carried by a set of symbols instead: ask for it with
+`structured => true` and name the `version`, and the library cuts the
+text into the parts a symbol of that size carries and returns them in
+their order.  The version has to be named, because otherwise the number
+of the symbols would follow from the tables of the library rather than
+from what you asked for.
+
+```erlang
+%% several symbols of 41 by 41 modules, in the order of the set
+Symbols = bar_qrcode:encode(LongText, #{structured => true, version => 4}),
+[list(png:save("qr" ++ integer_to_list(N) ++ ".png", W, H, B, grayscale, 1))
+ || {N, {W,H,B}} <- lists:zip(lists:seq(1, length(Symbols)), Symbols)].
+```
 
 Other codes have no settings yet.
 

@@ -11,15 +11,16 @@
 % Kanji mode  - no
 % Mixed mode  - yes, the data is a list of mode tagged segments
 % Extended channel intertretations (ECI) - no
-% Structured append mode  - no
+% Structured append mode  - yes
 % FNC1  - no
 
 -export([
          encode/2,
-         encode_segments/2,
          %% The stages below are exported for the test suite only: every one
          %% of them is checked against the standard on its own.
          analyze_data/2,
+         make_parts/2,
+         parse_options/1,
          plan_to_bits/3,
          pad_to_capacity/2,
          generate_mask/2,
@@ -65,13 +66,29 @@
 %% A module of the matrix while it is being built: either a module value or a
 %% marker of the pattern that owns it — f finder, t timing, a alignment,
 %% m format information, v version information, d data (7.8, 7.9).
+%% A symbol as the coder reports it: the size in modules and the bitmap of
+%% the modules, dark being 1.
+-type symbol() :: {pos_integer(), pos_integer(), bitstring()}.
+
+%% The data of one symbol: the segments of its part, the structured append
+%% header that names the part (empty when the message is one symbol), and
+%% the capacity of the version the part is encoded into.
+-type part() :: #{version => version(),
+                  ecc_level => ecc_level(),
+                  max_bits => pos_integer(),
+                  data_bits => pos_integer(),
+                  ecc_spec => ecc_spec(),
+                  plan => [segment()],
+                  header => bitstring()}.
+
 -type matrix_cell() :: 0 | 1 | f | t | a | m | v | d.
 -type matrix() :: [[matrix_cell()]].
 
 -type options() :: #{
                      ecc_level => ecc_level() | undefined,     % Default - h, see resolve/2
                      version => version() | undefined,         % Default - the smallest fitting one
-                     quiet_zone_size => non_neg_integer()      % Default - 4
+                     quiet_zone_size => non_neg_integer(),     % Default - 4
+                     structured => boolean()                   % Default - false
                     }.
 
 
@@ -390,6 +407,14 @@
           2#10000010,
           2#11111110>>).
 
+%% The structured append header of 9.5: the mode, the position of a part,
+%% one less than the number of the parts and the parity byte.  It carries no
+%% character count indicator, so its size is fixed.
+-define(STRUCTURED_HEADER_BITS, 20).
+
+%% Both fields of the sequence indicator are 4 bits.
+-define(MAX_PARTS, 16).
+
 -define(VERSION_INFO_POLY, 2#0001_1111_0010_0101).
 -define(FORMAT_INFO_POLY,  2#0000_0101_0011_0111).
 -define(FORMAT_INFO_MASK,  2#0101_0100_0001_0010).
@@ -398,26 +423,20 @@
 -define(MAX_BYTES_PER_CODE, 2953).
 
 
--spec encode(Text, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Options :: options(), Width::pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring().
-encode(Data, Options) ->
-    %% The plain blob: one request whose mode the encoder chooses itself.
-    encode_segments([{auto, Data}], Options).
-
-
--spec encode_segments(Requests, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Requests :: [request()], Options :: options(), Width :: pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring().
-encode_segments(Requests, Options) ->
-    Parsed = parse_options(Options),
-    #{quiet_zone_size := QuietZoneSize} = Parsed,
-    {EccLevel, Version, Codewords} = encode_payload(Requests, Parsed),   % 7.4.1-7.4.11
-    Matrix = place_modules(Version, Codewords),                  % 8.9
-    {MaskType, Masked} = apply_best_mask(Matrix, Version),       % 8.8
-    Bitmap = render(Masked, Version, EccLevel, MaskType, QuietZoneSize),
-    Size = dim(Version) + 2 * QuietZoneSize,
-    {Size, Size, Bitmap}.
+%% The symbols the message is carried by, in the order of the structured
+%% append sequence.  A message that stays inside one symbol gives a list of
+%% one, so the shape of the answer never depends on how the data was split.
+%%
+%% The message is given either as a plain blob, whose mode the encoder
+%% chooses itself, or as the segments the caller has already given a mode.
+-spec encode(binary(), options()) -> [symbol()] | no_return();
+      ([request()], options()) -> [symbol()] | no_return().
+encode(Data, Options) when is_binary(Data) ->
+    encode([{auto, Data}], Options);
+encode(Segments, Options) when is_list(Segments) ->
+    Parsed = parse_options(Options),              % 5.5  what was asked for
+    Parts = make_parts(Segments, Parsed),         % 5.4, 9.5 the data of every symbol
+    [symbol(Part, Parsed) || Part <- Parts].      % 7.4-8.9 the picture of one symbol
 
 
 %% The only place that reads the options.  A wrong or unknown key is an
@@ -426,7 +445,8 @@ encode_segments(Requests, Options) ->
 -spec parse_options(options()) -> options() | no_return().
 parse_options(Options) ->
     maps:fold(fun(Key, Value, Acc) -> check_option(Key, Value, Acc) end,
-              #{ecc_level => undefined, version => undefined, quiet_zone_size => 4},
+              #{ecc_level => undefined, version => undefined,
+                quiet_zone_size => 4, structured => false},
               Options).
 
 
@@ -437,22 +457,185 @@ check_option(version, Value, Acc) when is_integer(Value), Value >= 1, Value =< 4
     Acc#{version => Value};
 check_option(quiet_zone_size, Value, Acc) when is_integer(Value), Value >= 0 ->
     Acc#{quiet_zone_size => Value};
+check_option(structured, Value, Acc) when Value =:= true; Value =:= false ->
+    Acc#{structured => Value};
 check_option(Key, Value, _Acc) ->
     error({invalid_option, Key, Value}).
 
 
-%% The data part of the standard: analysis of the payload, the bit stream,
-%% padding, error correction and interleaving.  Everything version related
-%% stays inside this function.
--spec encode_payload([request()], options()) ->
-    {ecc_level(), version(), binary()} | no_return().
-encode_payload(Requests, Options) ->
-    #{version := Version, max_bits := MaxBits, ecc_spec := EccSpec,
-      plan := Plan, ecc_level := EccLevel} = resolve(Requests, Options),
-    Bitstream = plan_to_bits(Plan, Version, MaxBits),
-    Blocks = generate_ecc_blocks(pad_to_capacity(Bitstream, MaxBits), EccSpec),
-    {EccLevel, Version, merge_blocks(Blocks)}.
+%% The parts the message is cut into.  A plain message takes the version and
+%% the level the encoder settles on and stays one part; a structured one is
+%% cut at the version the caller pinned, because only a pinned version says
+%% how wide a part is.
+-spec make_parts([request()], options()) -> [part()] | no_return().
+make_parts(Requests, #{structured := false} = Options) ->
+    Info = resolve(Requests, Options),
+    [Info#{header => <<>>, data_bits => maps:get(max_bits, Info)}];
+make_parts(Requests, Options) ->
+    structured_parts(Requests, Options).
 
+
+%% Structured append of 9.5: the message keeps one mode plan for all its
+%% parts, is cut into pieces a part can carry, and every part declares the
+%% same parity byte so that a reader can tell the parts of one message from
+%% the parts of two.
+-spec structured_parts([request()], options()) -> [part()] | no_return().
+structured_parts(Requests, #{version := Version, ecc_level := Level} = _Options)
+  when Version =/= undefined ->
+    Checked = check_requests(Requests),
+    Parity = parity_of(Checked),
+    Tried = [Parts || Try <- levels_to_try(Level),
+                      Parts <- [parts_at_version(Checked, Parity, Version, Try)],
+                      Parts =/= undefined],
+    case Tried of
+        %% Data that turns out to fit into one symbol is a plain code: the
+        %% caller asked for a set, the analysis said one is enough, and a
+        %% single symbol carrying a set header would only look stranger.
+        [[Part]|_] ->
+            [Part#{header => <<>>,
+                   data_bits => maps:get(max_bits, Part)}];
+        [Parts|_] ->
+            Parts;
+        [] ->
+            %% the message needs more symbols than the 4 bits of the
+            %% sequence indicator can number
+            error({too_much_data, Version, lists:last(levels_to_try(Level))})
+    end;
+structured_parts(_Requests, _Options) ->
+    %% Without a pinned version the number of the parts would follow from the
+    %% tables of the encoder instead of from what the caller asked for.
+    error({invalid_option, version, undefined}).
+
+
+%% The parts of one message at one version and level, or undefined when the
+%% message does not fit into a set the standard can describe.
+-spec parts_at_version([request()], byte(), version(), ecc_level()) ->
+    [part()] | undefined.
+parts_at_version(Requests, Parity, Version, Level) ->
+    case lists:keyfind({Version, Level}, 1, ?CAPACITY) of
+        {_, {MaxBits, EccSpec}} ->
+            Cci = cci(Version),
+            Plan = plan_segments(Requests, Cci),
+            Budget = MaxBits - ?STRUCTURED_HEADER_BITS,
+            case split_plan(Plan, Cci, Budget) of
+                {Split, []} when length(Split) =< ?MAX_PARTS ->
+                    Total = length(Split),
+                    [#{version => Version, ecc_level => Level,
+                       max_bits => MaxBits, data_bits => Budget,
+                       ecc_spec => EccSpec, plan => PlanOfPart,
+                       header => structured_header(Position, Total, Parity)}
+                     || {Position, PlanOfPart} <- lists:zip(lists:seq(0, Total - 1), Split)];
+                %% a leftover means the message needs more parts than the
+                %% 4 bits of the sequence indicator can number
+                _ ->
+                    undefined
+            end;
+        false ->
+            undefined
+    end.
+
+
+%% The plan cut into what one part carries, greedy from the front, and what
+%% no further part could take.  A segment that does not fit whole is cut at a
+%% character boundary, the cut being invisible in the encoded data.
+-spec split_plan([segment()], cci_widths(), pos_integer()) ->
+    {[[segment()]], [segment()]}.
+split_plan(Plan, Cci, Budget) -> split_plan(Plan, Cci, Budget, []).
+
+split_plan(Plan, Cci, Budget, Acc) ->
+    case take_part(Plan, Cci, Budget) of
+        {[], _} -> {lists:reverse(Acc), Plan};
+        {Part, Rest} -> split_plan(Rest, Cci, Budget, [Part|Acc])
+    end.
+
+
+-spec take_part([segment()], cci_widths(), pos_integer()) ->
+    {[segment()], [segment()]}.
+take_part([{Mode, Data}|Rest], Cci, Budget) ->
+    take_part([{Mode, Data}|Rest], Cci, Budget, [], 0);
+take_part([], _Cci, _Budget) ->
+    {[], []}.
+
+take_part([{Mode, Data}|Rest], Cci, Budget, Acc, Used) ->
+    Overhead = 4 + maps:get(Mode, Cci),
+    Free = Budget - Used - Overhead,
+    %% The mode says how much fits into the bits left, the segment says how
+    %% much there is to take at all.
+    Chars = min(fit_chars(Mode, Free, Cci), byte_size(Data)),
+    case Chars of
+        0 when Acc =:= [] -> {[], [{Mode, Data}|Rest]};
+        0 -> {lists:reverse(Acc), [{Mode, Data}|Rest]};
+        Chars ->
+            Taken = binary:part(Data, 0, Chars),
+            Left = binary:part(Data, Chars, byte_size(Data) - Chars),
+            case Left of
+                <<>> -> take_part(Rest, Cci, Budget, [{Mode, Taken}|Acc],
+                                  Used + Overhead + payload_bits(Mode, Chars));
+                _ -> take_part([{Mode, Left}|Rest], Cci, Budget, [{Mode, Taken}|Acc],
+                               Used + Overhead + payload_bits(Mode, Chars))
+            end
+    end;
+take_part([], _Cci, _Budget, Acc, _Used) ->
+    {lists:reverse(Acc), []}.
+
+
+%% How many characters of the mode still fit into the bits left: the whole
+%% segment was charged for its overhead already, so only the packing of the
+%% characters is counted here.
+-spec fit_chars(mode(), integer(), cci_widths()) -> non_neg_integer().
+fit_chars(Mode, Free, _Cci) when Free > 0 -> more_chars(Mode, Free, 0);
+fit_chars(_Mode, _Free, _Cci) -> 0.
+
+more_chars(Mode, Free, Chars) ->
+    case payload_bits(Mode, Chars + 1) =< Free of
+        true -> more_chars(Mode, Free, Chars + 1);
+        false -> Chars
+    end.
+
+
+%% The parity byte of 9.5: the XOR of the bytes of the message as it was
+%% given, before it was cut into parts.
+-spec parity_of([request()]) -> byte().
+parity_of(Requests) ->
+    lists:foldl(fun({_Mode, Data}, Acc) -> xor_bytes(Acc, Data) end, 0, Requests).
+
+xor_bytes(Acc, <<>>) -> Acc;
+xor_bytes(Acc, <<Byte, Rest/binary>>) -> xor_bytes(Acc bxor Byte, Rest).
+
+
+%% 9.5: the mode 0011, the position of the part, one less than the number of
+%% the parts, and the parity byte.
+-spec structured_header(0..15, 1..16, byte()) -> bitstring().
+structured_header(Position, Total, Parity) ->
+    <<2#0011:4, Position:4, (Total - 1):4, Parity:8>>.
+
+
+%% One symbol: the header of its part, the segments of the part, the padding
+%% and the error correction of its version, the matrix with its patterns and
+%% the best of the masks.
+-spec symbol(part(), options()) -> symbol().
+symbol(Part, Options) ->
+    #{version := Version, ecc_level := EccLevel, max_bits := MaxBits,
+      ecc_spec := EccSpec} = Part,
+    #{quiet_zone_size := QuietZoneSize} = Options,
+    Bitstream = part_bits(Part),                          % 7.4.1-7.4.5
+    Padded = pad_to_capacity(Bitstream, MaxBits),         % 7.4.11
+    Blocks = generate_ecc_blocks(Padded, EccSpec),        % 7.6
+    Codewords = merge_blocks(Blocks),                     % 7.4.6
+    Matrix = place_modules(Version, Codewords),           % 8.4-8.7
+    {MaskType, Masked} = apply_best_mask(Matrix, Version), % 8.8
+    Bitmap = render(Masked, Version, EccLevel, MaskType, QuietZoneSize), % 8.9
+    Size = dim(Version) + 2 * QuietZoneSize,
+    {Size, Size, Bitmap}.
+
+
+%% The bits of one part: the header that names the part of the set — empty
+%% when the message is a single symbol — and the segments of its plan, each
+%% with its mode indicator and character count.
+-spec part_bits(part()) -> bitstring().
+part_bits(#{header := Header, plan := Plan, version := Version,
+            data_bits := DataBits}) ->
+    <<(Header)/bitstring, (plan_to_bits(Plan, Version, DataBits))/bitstring>>.
 
 %% A matrix of the symbol of the given version with the data codewords
 %% embedded into it.
