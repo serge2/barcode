@@ -1357,100 +1357,100 @@ embed_data(Dim, AlignmentCoords, Remainder, Codewords) ->
 
 %
 flip(L) ->
-	flip(L, []).
+    flip(L, []).
 flip([[]|T], Acc) ->
-	[[] || [] <- T], % guard check
-	[lists:reverse(L) || L <- Acc];
+    [[] || [] <- T], % guard check
+    [lists:reverse(L) || L <- Acc];
 flip(L, Acc) ->
-	Heads = [H || [H|_] <- L],
-	Tails = [T || [_|T] <- L],
-	flip(Tails, [Heads|Acc]).
-
-%% 
-template(Dim, AC) ->
-	template(1, Dim, AC, []).
-%
-template(Y, Max, AC, Acc) when Y =< Max->
-	Row = template_row(1, Y, Max, AC, []),
-	template(Y + 1, Max, AC, [Row|Acc]);
-template(_, _, _, Acc) ->
-	lists:reverse(Acc).
-%
-template_row(X, Y, Max, AC, Acc) when X =< Max ->
-	Ref = template_ref(X, Y, Max, AC),
-	template_row(X + 1, Y, Max, AC, [Ref|Acc]);
-template_row(_, _, _, _, Acc) ->
-	lists:reverse(Acc).
-%	
-template_ref(X, Y, Max, _AC) 
-		when (X =< 8 andalso Y =< 8)
-		orelse (X =< 8 andalso Y > Max - 8)
-		orelse (X > Max - 8 andalso Y =< 8) ->
-	f;
-template_ref(X, Y, Max, _AC) 
-		when (X =:= 9 andalso Y =/= 7 andalso (Y =< 9 orelse Max - Y =< 7))
-		orelse (Y =:= 9 andalso X =/= 7 andalso (X =< 9 orelse Max - X =< 7)) ->
-	m;
-template_ref(X, Y, Max, _AC) 
-		when Max >= 45 
-		andalso ((X < 7 andalso Max - Y =< 10) 
-		orelse (Max - X =< 10 andalso Y < 7)) ->
-	v;
-template_ref(X, Y, _Max, AC) ->
-	case is_alignment_bit(X, Y, AC) of
-	true -> 
-		a;
-	false ->
-		template_ref0(X, Y)
-	end.
-%
-template_ref0(X, Y)
-		when X =:= 7 
-		orelse Y =:= 7 ->
-	t;
-template_ref0(_, _) ->
-	d.
+    Heads = [H || [H|_] <- L],
+    Tails = [T || [_|T] <- L],
+    flip(Tails, [Heads|Acc]).
 
 %%
-is_alignment_bit(X, Y, [{Xa, Ya}|_]) 
-		when (X >= Xa - 2 
-		andalso X =< Xa + 2 
-		andalso Y >= Ya - 2 
-		andalso Y =< Ya + 2) ->
-	true;
+template(Dim, AC) ->
+    template(1, Dim, AC, []).
+%
+template(Y, Max, AC, Acc) when Y =< Max->
+    Row = template_row(1, Y, Max, AC, []),
+    template(Y + 1, Max, AC, [Row|Acc]);
+template(_, _, _, Acc) ->
+    lists:reverse(Acc).
+%
+template_row(X, Y, Max, AC, Acc) when X =< Max ->
+    Ref = template_ref(X, Y, Max, AC),
+    template_row(X + 1, Y, Max, AC, [Ref|Acc]);
+template_row(_, _, _, _, Acc) ->
+    lists:reverse(Acc).
+%
+template_ref(X, Y, Max, _AC)
+  when (X =< 8 andalso Y =< 8)
+  orelse (X =< 8 andalso Y > Max - 8)
+  orelse (X > Max - 8 andalso Y =< 8) ->
+    f;
+template_ref(X, Y, Max, _AC)
+  when (X =:= 9 andalso Y =/= 7 andalso (Y =< 9 orelse Max - Y =< 7))
+  orelse (Y =:= 9 andalso X =/= 7 andalso (X =< 9 orelse Max - X =< 7)) ->
+    m;
+template_ref(X, Y, Max, _AC)
+  when Max >= 45
+  andalso ((X < 7 andalso Max - Y =< 10)
+  orelse (Max - X =< 10 andalso Y < 7)) ->
+    v;
+template_ref(X, Y, _Max, AC) ->
+    case is_alignment_bit(X, Y, AC) of
+        true ->
+            a;
+        false ->
+            template_ref0(X, Y)
+    end.
+%
+template_ref0(X, Y)
+  when X =:= 7
+  orelse Y =:= 7 ->
+    t;
+template_ref0(_, _) ->
+    d.
+
+%%
+is_alignment_bit(X, Y, [{Xa, Ya}|_])
+  when (X >= Xa - 2
+  andalso X =< Xa + 2
+  andalso Y >= Ya - 2
+  andalso Y =< Ya + 2) ->
+    true;
 is_alignment_bit(X, Y, [_|T]) ->
-	is_alignment_bit(X, Y, T);
+    is_alignment_bit(X, Y, T);
 is_alignment_bit(_X, _Y, []) ->
-	false.
+    false.
 
 
 % deal with row 7 exceptional case
 embed_data([HA, HB, H, HC, HD|T], Codewords, Acc) when length(T) =:= 4 -> % skip row 7
-	{HA0, HB0, Codewords0} = embed_data(HA, HB, Codewords, [], []),
-	{HC0, HD0, Codewords1} = embed_data_reversed(HC, HD, Codewords0),
-	embed_data(T, Codewords1, [HD0, HC0, H, HB0, HA0|Acc]);
+    {HA0, HB0, Codewords0} = embed_data(HA, HB, Codewords, [], []),
+    {HC0, HD0, Codewords1} = embed_data_reversed(HC, HD, Codewords0),
+    embed_data(T, Codewords1, [HD0, HC0, H, HB0, HA0|Acc]);
 % normal case
 embed_data([HA, HB, HC, HD|T], Codewords, Acc) ->
-	{HA0, HB0, Codewords0} = embed_data(HA, HB, Codewords, [], []),
-	{HC0, HD0, Codewords1} = embed_data_reversed(HC, HD, Codewords0),
-	embed_data(T, Codewords1, [HD0, HC0, HB0, HA0|Acc]);
+    {HA0, HB0, Codewords0} = embed_data(HA, HB, Codewords, [], []),
+    {HC0, HD0, Codewords1} = embed_data_reversed(HC, HD, Codewords0),
+    embed_data(T, Codewords1, [HD0, HC0, HB0, HA0|Acc]);
 embed_data([], <<>>, Acc) ->
-	lists:reverse(Acc).
+    lists:reverse(Acc).
 
 embed_data([d|T0], [d|T1], <<A:1, B:1, Codewords/bits>>, StreamA, StreamB) ->
-	embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
+    embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
 embed_data([d|T0], [B|T1], <<A:1, Codewords/bits>>, StreamA, StreamB) ->
-	embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
+    embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
 embed_data([A|T0], [d|T1], <<B:1, Codewords/bits>>, StreamA, StreamB) ->
-	embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
+    embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
 embed_data([A|T0], [B|T1], Codewords, StreamA, StreamB) ->
-	embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
+    embed_data(T0, T1, Codewords, [A|StreamA], [B|StreamB]);
 embed_data([], [], Codewords, StreamA, StreamB) ->
-	{lists:reverse(StreamA), lists:reverse(StreamB), Codewords}.
+    {lists:reverse(StreamA), lists:reverse(StreamB), Codewords}.
 
 embed_data_reversed(A, B, Codewords) ->
-	{A0, B0, Codewords0} = embed_data(lists:reverse(A), lists:reverse(B), Codewords, [], []),
-	{lists:reverse(A0), lists:reverse(B0), Codewords0}.
+    {A0, B0, Codewords0} = embed_data(lists:reverse(A), lists:reverse(B), Codewords, [], []),
+    {lists:reverse(A0), lists:reverse(B0), Codewords0}.
 
 
 
@@ -1604,63 +1604,63 @@ overlay_static(Dim, AC, Matrix) ->
 
 %
 overlay_static([H|L], F, T, A, Acc) ->
-	{F0, T0, A0, Row} = overlay0(H, F, T, A, []),
-	overlay_static(L, F0, T0, A0, [Row|Acc]);
+    {F0, T0, A0, Row} = overlay0(H, F, T, A, []),
+    overlay_static(L, F0, T0, A0, [Row|Acc]);
 overlay_static([], <<>>, <<>>, <<>>, Acc) ->
-	lists:reverse(Acc).
+    lists:reverse(Acc).
 %
 overlay0([f|L], <<F0:1, F/bits>>, T, A, Acc) ->
-	overlay0(L, F, T, A, [F0|Acc]);	
+    overlay0(L, F, T, A, [F0|Acc]);
 overlay0([t|L], F, <<T0:1, T/bits>>, A, Acc) ->
-	overlay0(L, F, T, A, [T0|Acc]);
+    overlay0(L, F, T, A, [T0|Acc]);
 overlay0([a|L], F, T, <<A0:1, A/bits>>, Acc) ->
-	overlay0(L, F, T, A, [A0|Acc]);
+    overlay0(L, F, T, A, [A0|Acc]);
 overlay0([H|L], F, T, A, Acc) ->
-	overlay0(L, F, T, A, [H|Acc]);
+    overlay0(L, F, T, A, [H|Acc]);
 overlay0([], F, T, A, Acc) ->
-	{F, T, A, lists:reverse(Acc)}.
+    {F, T, A, lists:reverse(Acc)}.
 
 %%
 finder_bits() ->
-	?FINDER_BITS.
-%%	
+    ?FINDER_BITS.
+%%
 alignment_bits(AC) ->
-	Repeats = composite_ac(AC, []),
-	alignment_bits(Repeats, <<>>).
+    Repeats = composite_ac(AC, []),
+    alignment_bits(Repeats, <<>>).
 alignment_bits([H|T], Acc) ->
-	Bits0 = bits_duplicate(<<31:5>>, H),
-	Bits1 = bits_duplicate(<<17:5>>, H),
-	Bits2 = bits_duplicate(<<21:5>>, H),
-	Bits = bits_append([Bits0, Bits1, Bits2, Bits1, Bits0]),
-	alignment_bits(T, <<Acc/bits, Bits/bits>>);
+    Bits0 = bits_duplicate(<<31:5>>, H),
+    Bits1 = bits_duplicate(<<17:5>>, H),
+    Bits2 = bits_duplicate(<<21:5>>, H),
+    Bits = bits_append([Bits0, Bits1, Bits2, Bits1, Bits0]),
+    alignment_bits(T, <<Acc/bits, Bits/bits>>);
 alignment_bits([], Acc) ->
-	Acc.
+    Acc.
 %
 composite_ac([{_, Row}|T], Acc) ->
-	N = 1 + length([{X, Y} || {X, Y} <- T, Y =:= Row]),
-	T0 = [{X, Y} || {X, Y} <- T, Y =/= Row],
-	composite_ac(T0, [N|Acc]);
+    N = 1 + length([{X, Y} || {X, Y} <- T, Y =:= Row]),
+    T0 = [{X, Y} || {X, Y} <- T, Y =/= Row],
+    composite_ac(T0, [N|Acc]);
 composite_ac([], Acc) ->
-	lists:reverse(Acc).
+    lists:reverse(Acc).
 
 %%
 timing_bits(Dim, AC) ->
-	Length = Dim - 16,
-	% alignment pattern start coordinates, to trigger bit skipping
-	TH = timing_bits(1, Length, [X - 8 - 2 || {X, 7} <- AC], <<>>),
-	TV = timing_bits(1, Length, [Y - 8 - 2 || {7, Y} <- AC], <<>>),
-	<<TH/bits, TV/bits>>.
+    Length = Dim - 16,
+    % alignment pattern start coordinates, to trigger bit skipping
+    TH = timing_bits(1, Length, [X - 8 - 2 || {X, 7} <- AC], <<>>),
+    TV = timing_bits(1, Length, [Y - 8 - 2 || {7, Y} <- AC], <<>>),
+    <<TH/bits, TV/bits>>.
 %
 timing_bits(N, Max, A, Acc) when N =< Max ->
-	case lists:member(N, A) of
-	true -> % skip the alignment pattern
-		timing_bits(N + 5, Max, A, Acc);
-	false ->
-		Bit = N band 1,
-		timing_bits(N + 1, Max, A, <<Acc/bits, Bit:1>>)
-	end;
+    case lists:member(N, A) of
+        true -> % skip the alignment pattern
+            timing_bits(N + 5, Max, A, Acc);
+        false ->
+            Bit = N band 1,
+            timing_bits(N + 1, Max, A, <<Acc/bits, Bit:1>>)
+    end;
 timing_bits(_, _, _, Acc) ->
-	Acc.
+    Acc.
 
 
 
@@ -1677,243 +1677,243 @@ finalize(Dim, FMT, VSN, QZ, Matrix) ->
 
 %%
 format_bits(Bin) ->
-	<<A:7, C:1, E:7>> = bits_reverse(Bin),
-	<<B:8, D:7>> = Bin,
-	<<A:7, B:8, C:1, D:7, 1:1, E:7>>.
+    <<A:7, C:1, E:7>> = bits_reverse(Bin),
+    <<B:8, D:7>> = Bin,
+    <<A:7, B:8, C:1, D:7, 1:1, E:7>>.
 
 %%
 version_bits(Bin) ->
-	VTop = bits_reverse(Bin),
-	VLeft = version_bits(VTop, []),
-	<<VTop/bits, VLeft/bits>>.
+    VTop = bits_reverse(Bin),
+    VLeft = version_bits(VTop, []),
+    <<VTop/bits, VLeft/bits>>.
 %
 version_bits(<<X:3/bits, Bin/bits>>, Acc) ->
-	version_bits(Bin, [X|Acc]);
+    version_bits(Bin, [X|Acc]);
 version_bits(<<>>, Acc) ->
-	version_bits(lists:reverse(Acc), <<>>, <<>>, <<>>).
+    version_bits(lists:reverse(Acc), <<>>, <<>>, <<>>).
 %
 version_bits([<<A:1, B:1, C:1>>|T], RowA, RowB, RowC) ->
-	version_bits(T, <<RowA/bits, A:1>>, <<RowB/bits, B:1>>, <<RowC/bits, C:1>>);
+    version_bits(T, <<RowA/bits, A:1>>, <<RowB/bits, B:1>>, <<RowC/bits, C:1>>);
 version_bits([], RowA, RowB, RowC) ->
-	bits_append([RowA, RowB, RowC]).
+    bits_append([RowA, RowB, RowC]).
 
 overlay_format([H|L], M, V, Acc) ->
-	{M0, V0, Row} = overlay1(H, M, V, []),
-	overlay_format(L, M0, V0, [Row|Acc]);
+    {M0, V0, Row} = overlay1(H, M, V, []),
+    overlay_format(L, M0, V0, [Row|Acc]);
 overlay_format([], <<>>, <<>>, Acc) ->
-	lists:reverse(Acc).
+    lists:reverse(Acc).
 %
 overlay1([m|L], <<M0:1, M/bits>>, V, Acc) ->
-	overlay1(L, M, V, [M0|Acc]);
+    overlay1(L, M, V, [M0|Acc]);
 overlay1([v|L], M, <<V0:1, V/bits>>, Acc) ->
-	overlay1(L, M, V, [V0|Acc]);
+    overlay1(L, M, V, [V0|Acc]);
 overlay1([H|L], M, V, Acc) ->
-	overlay1(L, M, V, [H|Acc]);
+    overlay1(L, M, V, [H|Acc]);
 overlay1([], M, V, Acc) ->
-	{M, V, lists:reverse(Acc)}.
+    {M, V, lists:reverse(Acc)}.
 
 %
 encode_bits([H|T], QZ, Acc) ->
-	Acc0 = encode_bits0(H, <<Acc/bits, 0:QZ>>),
-	encode_bits(T, QZ, <<Acc0/bits, 0:QZ>>);
+    Acc0 = encode_bits0(H, <<Acc/bits, 0:QZ>>),
+    encode_bits(T, QZ, <<Acc0/bits, 0:QZ>>);
 encode_bits([], _, Acc) ->
-	Acc.
-	
+    Acc.
+
 encode_bits0([H|T], Acc) when is_integer(H) ->
-	encode_bits0(T, <<Acc/bits, H:1>>);
+    encode_bits0(T, <<Acc/bits, H:1>>);
 encode_bits0([], Acc) ->
-	Acc.
+    Acc.
 
 
 
 
 %% Selects the lowest penalty candidate from a list of bit matrices
 choose_matrix([H|T]) ->
-	Score = score_candidate(H),
-	select_candidate(T, 0, 0, Score, H).
+    Score = score_candidate(H),
+    select_candidate(T, 0, 0, Score, H).
 
 select_candidate([H|T], Count, Mask, Score, C) ->
-	case score_candidate(H) of
-	X when X < Score ->
-		select_candidate(T, Count + 1, Count + 1, X, H);
-	_ ->
-		select_candidate(T, Count + 1, Mask, Score, C)
-	end;
+    case score_candidate(H) of
+        X when X < Score ->
+            select_candidate(T, Count + 1, Count + 1, X, H);
+        _ ->
+            select_candidate(T, Count + 1, Mask, Score, C)
+    end;
 select_candidate([], _, Mask, _Score, C) ->
-	%?TTY({selected, Mask, {score, Score}}),
-	{Mask, C}.
+    %?TTY({selected, Mask, {score, Score}}),
+    {Mask, C}.
 
 score_candidate(C) ->
-	Rule1 = apply_penalty_rule_1(C),
-	Rule2 = apply_penalty_rule_2(C),
-	Rule3 = apply_penalty_rule_3(C),
-	Rule4 = apply_penalty_rule_4(C),
-	Total = Rule1 + Rule2 + Rule3 + Rule4,
-	%?TTY({score, Total, [Rule1, Rule2, Rule3, Rule4]}),
-	Total.
-	
+    Rule1 = apply_penalty_rule_1(C),
+    Rule2 = apply_penalty_rule_2(C),
+    Rule3 = apply_penalty_rule_3(C),
+    Rule4 = apply_penalty_rule_4(C),
+    Total = Rule1 + Rule2 + Rule3 + Rule4,
+    %?TTY({score, Total, [Rule1, Rule2, Rule3, Rule4]}),
+    Total.
+
 %% Section 8.2.2
 apply_penalty_rule_1(Candidate) ->
-	ScoreRows = rule1(Candidate, 0),
-	ScoreCols = rule1(rows_to_columns(Candidate), 0),
-	ScoreRows + ScoreCols.
+    ScoreRows = rule1(Candidate, 0),
+    ScoreCols = rule1(rows_to_columns(Candidate), 0),
+    ScoreRows + ScoreCols.
 %
 rule1([Row|T], Score) ->
-	Score0 = rule1_row(Row, Score),
-	rule1(T, Score0);
+    Score0 = rule1_row(Row, Score),
+    rule1(T, Score0);
 rule1([], Score) ->
-	Score.
+    Score.
 %
 rule1_row(L = [H|_], Score) ->
-	F = fun
-		(1) when H =:= 1 ->
-			true;
-		(1) ->
-			false;
-		(_) when H =:= 0 orelse is_integer(H) =:= false ->
-			true;
-		(_) ->
-			false
-		end,
-	{H0,T0} = lists:splitwith(F, L),
-	case length(H0) of 
-	Repeats when Repeats >= 5 ->
-		Penalty = ?PENALTY_RULE_1 + Repeats - 5,
-		rule1_row(T0, Score + Penalty);
-	_ ->
-		rule1_row(T0, Score)
-	end;
+    F = fun
+           (1) when H =:= 1 ->
+               true;
+           (1) ->
+               false;
+           (_) when H =:= 0 orelse is_integer(H) =:= false ->
+               true;
+           (_) ->
+               false
+        end,
+    {H0,T0} = lists:splitwith(F, L),
+    case length(H0) of
+        Repeats when Repeats >= 5 ->
+            Penalty = ?PENALTY_RULE_1 + Repeats - 5,
+            rule1_row(T0, Score + Penalty);
+        _ ->
+            rule1_row(T0, Score)
+    end;
 rule1_row([], Score) ->
-	Score.
+    Score.
 
 %%
 apply_penalty_rule_2(_M = [H, H0|T]) ->
-%	?TTY(M),
-	Blocks = rule2(1, 1, H, H0, [H0|T], []),
-	Blocks0 = composite_blocks(Blocks, []),
-	Blocks1 = composite_blocks(Blocks0, []),
-%	?TTY(Blocks1),
-	score_blocks(Blocks1, 0).
+%    ?TTY(M),
+    Blocks = rule2(1, 1, H, H0, [H0|T], []),
+    Blocks0 = composite_blocks(Blocks, []),
+    Blocks1 = composite_blocks(Blocks0, []),
+%    ?TTY(Blocks1),
+    score_blocks(Blocks1, 0).
 
 score_blocks([{_, {M, N}, _}|T], Acc) ->
-	Score = ?PENALTY_RULE_2 * (M - 1) * (N - 1),
-	score_blocks(T, Acc + Score);
+    Score = ?PENALTY_RULE_2 * (M - 1) * (N - 1),
+    score_blocks(T, Acc + Score);
 score_blocks([], Acc) ->
-	Acc.
-	
+    Acc.
+
 rule2(X, Y, [H, H|T], [H, H|T0], Rows, Acc) ->
-	rule2(X + 1, Y, [H|T], [H|T0], Rows, [{{X, Y}, {2, 2}, H}|Acc]);
+    rule2(X + 1, Y, [H|T], [H|T0], Rows, [{{X, Y}, {2, 2}, H}|Acc]);
 rule2(X, Y, [_|T], [_|T0], Rows, Acc) ->
-	rule2(X + 1, Y, T, T0, Rows, Acc);
+    rule2(X + 1, Y, T, T0, Rows, Acc);
 rule2(_, Y, [], [], [H, H0|T], Acc) ->
-	rule2(1, Y + 1, H, H0, [H0|T], Acc);
+    rule2(1, Y + 1, H, H0, [H0|T], Acc);
 rule2(_, _, [], [], [_], Acc) ->
-	lists:reverse(Acc).
+    lists:reverse(Acc).
 
 composite_blocks([H|T], Acc) ->
-	{H0, T0} = composite_block(H, T, []),
-	composite_blocks(T0, [H0|Acc]);
+    {H0, T0} = composite_block(H, T, []),
+    composite_blocks(T0, [H0|Acc]);
 composite_blocks([], Acc) ->
-	lists:reverse(Acc).
+    lists:reverse(Acc).
 
 composite_block(B, [H|T], Acc) ->
-	case combine_block(B, H) of
-	false ->
-		composite_block(B, T, [H|Acc]);
-	B0 ->
-		composite_block(B0, T, Acc)
-	end;
+    case combine_block(B, H) of
+        false ->
+            composite_block(B, T, [H|Acc]);
+        B0 ->
+            composite_block(B0, T, Acc)
+    end;
 composite_block(B, [], Acc) ->
-	{B, lists:reverse(Acc)}.
+    {B, lists:reverse(Acc)}.
 
 % Does Block 0 contain the Block 1 coordinate?
-combine_block(B = {{X, Y}, {SX, SY}, _}, B0 = {{X0, Y0}, _, _}) 
-		when X0 < X + SX orelse Y0 < Y + SY  ->
-	combine_block0(B, B0);
+combine_block(B = {{X, Y}, {SX, SY}, _}, B0 = {{X0, Y0}, _, _})
+  when X0 < X + SX orelse Y0 < Y + SY  ->
+    combine_block0(B, B0);
 combine_block(_, _) ->
-	false.
-	
+    false.
+
 % are they same valued?
-combine_block0(B = {_, _, V}, B0 = {_, _, V0}) 
-	when V =:= V0 orelse (V =/= 1 andalso V0 =/= 1) ->
-	combine_block1(B, B0);
+combine_block0(B = {_, _, V}, B0 = {_, _, V0})
+  when V =:= V0 orelse (V =/= 1 andalso V0 =/= 1) ->
+    combine_block1(B, B0);
 combine_block0(_, _) ->
-	false.
-	
+    false.
+
 % is B extended by B0 horizontally?
 combine_block1({{X, Y}, {SX, SY}, V}, {{X0, Y}, {SX0, SY}, _}) when X0 =:= X + SX - 1 ->
-	{{X, Y}, {SX + SX0 - 1, SY}, V};
+    {{X, Y}, {SX + SX0 - 1, SY}, V};
 % is B extended by B0 vertically?
 combine_block1({{X, Y}, {SX, SY}, V}, {{X, Y0}, {SX, SY0}, _}) when Y0 =:= Y + SY - 1 ->
-	{{X, Y}, {SX, SY + SY0 - 1}, V};
+    {{X, Y}, {SX, SY + SY0 - 1}, V};
 combine_block1(_, _) ->
-	false.
+    false.
 
 %%
-apply_penalty_rule_3(Candidate) -> 
-	RowScores = [rule3(Row, 0) || Row <- Candidate],
-	ColumnScores = [rule3(Col, 0) || Col <- rows_to_columns(Candidate)],
-	lists:sum(RowScores) + lists:sum(ColumnScores).
+apply_penalty_rule_3(Candidate) ->
+    RowScores = [rule3(Row, 0) || Row <- Candidate],
+    ColumnScores = [rule3(Col, 0) || Col <- rows_to_columns(Candidate)],
+    lists:sum(RowScores) + lists:sum(ColumnScores).
 %
 rule3(Row = [1|T], Score) ->
-	Ones = lists:takewhile(fun(X) -> X =:= 1 end, Row),
-	Scale = length(Ones),
-	case Scale * 7 of
-	Length when Length > length(Row) ->
-		rule3(T, Score);
-	Length ->
-		case is_11311_pattern(lists:sublist(Row, Length), Scale) of
-		true ->
-			rule3(T, Score + ?PENALTY_RULE_3);
-		false ->
-			rule3(T, Score)
-		end
-	end;
+    Ones = lists:takewhile(fun(X) -> X =:= 1 end, Row),
+    Scale = length(Ones),
+    case Scale * 7 of
+        Length when Length > length(Row) ->
+            rule3(T, Score);
+        Length ->
+            case is_11311_pattern(lists:sublist(Row, Length), Scale) of
+                true ->
+                    rule3(T, Score + ?PENALTY_RULE_3);
+                false ->
+                    rule3(T, Score)
+            end
+    end;
 rule3([_|T], Score) ->
-	rule3(T, Score);
+    rule3(T, Score);
 rule3([], Acc) ->
-	Acc.
+    Acc.
 %
 is_11311_pattern(List, Scale) ->
-	List0 = lists:map(fun(X) when X =:= 1 -> 1; (_) -> 0 end, List), 
-	Result = condense(List0, Scale, []),
-	Result =:= [1,0,1,1,1,0,1].
+    List0 = lists:map(fun(X) when X =:= 1 -> 1; (_) -> 0 end, List),
+    Result = condense(List0, Scale, []),
+    Result =:= [1,0,1,1,1,0,1].
 %
 condense([], _, Acc) ->
-	lists:reverse(Acc);
+    lists:reverse(Acc);
 condense(L, Scale, Acc) ->
-	{H, T} = lists:split(Scale, L),
-	case lists:sum(H) of
-	Scale ->
-		condense(T, Scale, [1|Acc]);
-	0 ->
-		condense(T, Scale, [0|Acc]);
-	_ ->
-		undefined
-	end.
-	
+    {H, T} = lists:split(Scale, L),
+    case lists:sum(H) of
+        Scale ->
+            condense(T, Scale, [1|Acc]);
+        0 ->
+            condense(T, Scale, [0|Acc]);
+        _ ->
+            undefined
+    end.
+
 %%
 apply_penalty_rule_4(Candidate) ->
-	Proportion = rule4(Candidate, 0, 0),
-	%?TTY({proportion, Proportion}),
-	?PENALTY_RULE_4 * (trunc(abs(Proportion * 100 - 50)) div 5).
-%	
+    Proportion = rule4(Candidate, 0, 0),
+    %?TTY({proportion, Proportion}),
+    ?PENALTY_RULE_4 * (trunc(abs(Proportion * 100 - 50)) div 5).
+%
 rule4([H|T], Dark, All) ->
-	All0 = All + length(H),
-	Dark0 = Dark + length([X || X <- H, X =:= 1]),
-	rule4(T, Dark0, All0);
+    All0 = All + length(H),
+    Dark0 = Dark + length([X || X <- H, X =:= 1]),
+    rule4(T, Dark0, All0);
 rule4([], Dark, All) ->
-	Dark / All.
-	
+    Dark / All.
+
 %
 rows_to_columns(L) ->
-	rows_to_columns(L, []).
+    rows_to_columns(L, []).
 rows_to_columns([[]|_], Acc) ->
-	lists:reverse(Acc);
+    lists:reverse(Acc);
 rows_to_columns(L, Acc) ->
-	Heads = [H || [H|_] <- L],
-	Tails = [T || [_|T] <- L],
-	rows_to_columns(Tails, [Heads|Acc]).
+    Heads = [H || [H|_] <- L],
+    Tails = [T || [_|T] <- L],
+    rows_to_columns(Tails, [Heads|Acc]).
 
 
 -spec bits_duplicate(bitstring(), pos_integer()) -> bitstring().
