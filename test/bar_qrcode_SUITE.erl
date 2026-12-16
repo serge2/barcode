@@ -30,11 +30,22 @@
          structured_parity/1,
          structured_errors/1,
          structured_single_is_plain/1,
-         fnc1_first_position/1,
-         fnc1_of_every_part/1,
-         fnc1_costs_four_bits/1,
-         fnc1_switch/1,
-         fnc1_not_a_segment/1]).
+         gs1_first_position/1,
+         gs1_of_every_part/1,
+         gs1_costs_four_bits/1,
+         format_switch/1,
+         fnc1_not_a_segment/1,
+         gs1_golden_example/1,
+         gs1_separator_becomes_data/1,
+         gs1_percent_escaping/1,
+         gs1_split_keeps_separators/1,
+         gs1_parity_counts_separators/1,
+         aim_header/1,
+         eci_default_is_quiet/1,
+         eci_names_the_interpretation/1,
+         eci_switches_mid_stream/1,
+         eci_costs_bits/1,
+         decoded_text_round_trip/1]).
 
 -include_lib("stdlib/include/assert.hrl").
 
@@ -93,11 +104,22 @@ all() ->
      structured_parity,
      structured_errors,
      structured_single_is_plain,
-     fnc1_first_position,
-     fnc1_of_every_part,
-     fnc1_costs_four_bits,
-     fnc1_switch,
-     fnc1_not_a_segment].
+     gs1_first_position,
+     gs1_of_every_part,
+     gs1_costs_four_bits,
+     format_switch,
+     fnc1_not_a_segment,
+     gs1_golden_example,
+     gs1_separator_becomes_data,
+     gs1_percent_escaping,
+     gs1_split_keeps_separators,
+     gs1_parity_counts_separators,
+     aim_header,
+     eci_default_is_quiet,
+     eci_names_the_interpretation,
+     eci_switches_mid_stream,
+     eci_costs_bits,
+     decoded_text_round_trip].
 
 suite() ->
     [].
@@ -147,7 +169,7 @@ structured_set_is_split(_Config) ->
     Parts = bar_qrcode:make_parts([{auto, Data}],
                                   parse(#{structured => true, version => 4})),
     Reassembled = iolist_to_binary(
-                    [[Datum || {_Mode, Datum} <- maps:get(plan, Part)]
+                    [[Datum || {_Mode, _Eci, Datum} <- maps:get(plan, Part)]
                      || Part <- Parts]),
     ?assertEqual(Data, Reassembled).
 
@@ -168,19 +190,22 @@ structured_header_of_a_part(_Config) ->
       end,
       lists:zip(lists:seq(0, Total - 1), Parts)).
 
-%% The parity byte is the XOR of the bytes of the message before the split,
-%% and it is the same in every part.
+%% The parity byte of a set is the XOR of the byte values of the input data,
+%% taken before the data was cut into the parts, and the mode indicators, the
+%% character count indicators, the terminator and the pad characters stand
+%% outside of the sum.  The example the standard gives with the rule is the
+%% digits "0123456789" and two Kanji characters, worth the Shift JIS values
+%% 93FA and 967B, and the byte it names is 85; the same fourteen bytes given
+%% to this coder as byte mode data have to give the same byte in every part.
 structured_parity(_Config) ->
-    Data = <<"a quick brown fox jumps over the lazy dog">>,
+    Data = <<"0123456789", 16#93, 16#FA, 16#96, 16#7B>>,
     Parts = bar_qrcode:make_parts([{auto, Data}],
-                                  parse(#{structured => true, version => 2})),
+                                  parse(#{structured => true, version => 1})),
     ?assert(length(Parts) > 1),
-    Parity = lists:foldl(fun(Byte, Acc) -> Acc bxor Byte end, 0,
-                         binary_to_list(Data)),
     lists:foreach(
       fun(Part) ->
               <<_:12, PartParity:8>> = maps:get(header, Part),
-              ?assertEqual(Parity, PartParity)
+              ?assertEqual(16#85, PartParity)
       end,
       Parts).
 
@@ -201,46 +226,236 @@ structured_single_is_plain(_Config) ->
     ?assertEqual(encode(Data, #{version => 4}),
                  hd(bar_qrcode:encode(Data, #{structured => true, version => 4}))).
 
-%% GS1 formatting (11.3): FNC1 stands at the first position of the data and
-%% is 0101.  Like the header of a set it is not a segment of the message, so
-%% the setting is what puts it there, and it belongs to every symbol.
-fnc1_first_position(_Config) ->
+%% The mode of 7.4.8: the format of the message stands at the head of the
+%% data of every symbol of the set and is 0101 for GS1.  Like the header of a
+%% set it is not a segment of the message, so the setting is what puts it
+%% there, and it belongs to every symbol.
+gs1_first_position(_Config) ->
     [Part] = bar_qrcode:make_parts([{auto, <<"HELLO WORLD">>}],
-                                   parse(#{fnc1 => true})),
+                                   parse(#{format => gs1})),
     ?assertEqual(<<2#0101:4>>, maps:get(header, Part)),
-    ?assertEqual([{alphanumeric, <<"HELLO WORLD">>}], maps:get(plan, Part)),
+    ?assertEqual([{alphanumeric, 3, <<"HELLO WORLD">>}], maps:get(plan, Part)),
     [Plain] = bar_qrcode:make_parts([{auto, <<"HELLO WORLD">>}], parse(#{})),
     ?assertEqual(<<>>, maps:get(header, Plain)).
 
-%% Every symbol of a set names FNC1 in its own header: the header says what
-%% the symbol holds, and a reader meeting one symbol of the set has to see it.
-fnc1_of_every_part(_Config) ->
+%% Every symbol of a set names the format in its own header: the header says
+%% what the symbol holds, and a reader meeting one symbol of the set has to
+%% see it.
+gs1_of_every_part(_Config) ->
     Parts = bar_qrcode:make_parts([{auto, binary:copy(<<"a quick brown fox">>, 8)}],
-                                  parse(#{fnc1 => true, structured => true,
+                                  parse(#{format => gs1, structured => true,
                                          version => 2})),
     ?assert(length(Parts) > 1),
     lists:foreach(fun(Part) ->
-                          ?assertMatch(<<_:20, 2#0101:4>>, maps:get(header, Part))
+                          ?assertMatch(<<_:20, 2#0101:4>>,
+                                       maps:get(header, Part))
                   end,
                   Parts).
 
-%% FNC1 is paid for out of the data of every symbol, four bits each.
-fnc1_costs_four_bits(_Config) ->
+%% The format marker is paid for out of the data of every symbol.
+gs1_costs_four_bits(_Config) ->
     Data = [{auto, <<"a quick brown fox jumps over the lazy dog">>}],
     Plain = hd(bar_qrcode:make_parts(Data, parse(#{structured => true, version => 2}))),
-    With = hd(bar_qrcode:make_parts(Data, parse(#{fnc1 => true, structured => true,
+    With = hd(bar_qrcode:make_parts(Data, parse(#{format => gs1, structured => true,
                                                   version => 2}))),
     ?assertEqual(maps:get(data_bits, Plain) - 4, maps:get(data_bits, With)).
 
-%% The setting is a switch, and a wrong value is refused.
-fnc1_switch(_Config) ->
-    ?assertException(error, {invalid_option, fnc1, yes}, parse(#{fnc1 => yes})).
+%% The settings are switches, and a wrong value is refused.
+format_switch(_Config) ->
+    ?assertException(error, {invalid_option, format, yes}, parse(#{format => yes})),
+    ?assertException(error, {invalid_option, format, {aim, 200}},
+                     parse(#{format => {aim, 200}})),
+    ?assertException(error, {invalid_option, format, {aim, hello}},
+                     parse(#{format => {aim, hello}})),
+    ?assertException(error, {invalid_option, eci, -1}, parse(#{eci => -1})),
+    ?assertException(error, {invalid_option, eci, 16777216}, parse(#{eci => 16777216})),
+    ?assertException(error, {invalid_option, eci, <<"9">>}, parse(#{eci => <<"9">>})).
 
-%% A mode indicator is not a piece of data: the list of segments carries data
-%% only, so a marker named there is refused.
+%% The list of requests carries pieces of data only: a GS1 or AIM message
+%% comes in as the blob the format divides at its GS characters, and the
+%% separator is the work of the coder, not a request.  A marker shaped like
+%% a segment is refused.
 fnc1_not_a_segment(_Config) ->
     ?assertException(error, {invalid_request, {fnc1, <<>>}},
                      encode_segments([{fnc1, <<>>}, {numeric, <<"1234">>}], #{})).
+
+%% The bit sequence of the standard's example 7.4.8.2: a GTIN of 29 digits,
+%% a separator, and a batch of 10 characters of alphanumeric mode.  The
+%% separator is the percent of 7.4.8.2, the first character of the segment
+%% that follows the variable-length field; the pairs of the alphanumeric
+%% segment are packed 11 bits to two characters, the digits 10 bits to three.
+gs1_golden_example(_Config) ->
+    Requests = [{numeric, <<"01049123451234591597033130128">>}, fnc1,
+                {alphanumeric, <<"10ABC123">>}],
+    [Part] = bar_qrcode:make_parts(Requests, parse(#{format => gs1,
+                                                     version => 2,
+                                                     ecc_level => l})),
+    ?assertEqual(<<2#0101:4>>, maps:get(header, Part)),
+    ?assertEqual(<<2#0101:4,
+                   2#0001:4, 29:10,
+                   10:10, 491:10, 234:10, 512:10, 345:10,
+                   915:10, 970:10, 331:10, 301:10, 28:7,
+                   2#0010:4, 9:9,
+                   1711:11, 10:11, 507:11, 47:11, 3:6,
+                   0:4>>,
+                 symbol_bits(Part, 2)).
+
+%% A separator of a GS1 message (11.3) is not a mode indicator: the coder
+%% folds it into the data of 7.4.8.2 — the percent of the alphanumeric mode,
+%% the GS byte of the byte mode — and the plan that comes out is segments
+%% only.  A segment carries the separator when it can, the one before it
+%% otherwise, and one with no carrier at all stands alone.  The lists below
+%% are the ones the blob path builds — a formatted message comes in divided
+%% at its GS characters — so the fold is checked on the marker list the
+%% coder itself produces.
+gs1_separator_becomes_data(_Config) ->
+    %% Two numeric segments cannot carry a marker: the separator stands alone.
+    [Alone] = bar_qrcode:make_parts([{numeric, <<"12">>}, fnc1, {numeric, <<"34">>}],
+                                    parse(#{format => gs1})),
+    ?assertEqual([{numeric, 3, <<"12">>},
+                  {alphanumeric, 3, <<"%">>},
+                  {numeric, 3, <<"34">>}],
+                 maps:get(plan, Alone)),
+    %% A byte segment carries it as the GS byte, in front of its data.
+    [Bytes] = bar_qrcode:make_parts([{byte, <<"AB">>}, fnc1, {byte, <<"CD">>}],
+                                    parse(#{format => gs1})),
+    ?assertEqual([{byte, 3, <<"AB">>}, {byte, 3, <<16#1D, "CD">>}],
+                 maps:get(plan, Bytes)),
+    %% An alphanumeric segment carries it as the percent, in front of its
+    %% data — the example the standard gives.
+    [Fwd] = bar_qrcode:make_parts([{numeric, <<"1">>}, fnc1, {alphanumeric, <<"AB">>}],
+                                  parse(#{format => gs1})),
+    ?assertEqual([{numeric, 3, <<"1">>}, {alphanumeric, 3, <<"%AB">>}],
+                 maps:get(plan, Fwd)),
+    %% When the segment after cannot carry it, the one before does.
+    [Back] = bar_qrcode:make_parts([{alphanumeric, <<"AB">>}, fnc1, {numeric, <<"1">>}],
+                                   parse(#{format => gs1})),
+    ?assertEqual([{alphanumeric, 3, <<"AB%">>}, {numeric, 3, <<"1">>}],
+                 maps:get(plan, Back)).
+
+%% While a format is on, a percent in the data of an alphanumeric segment is
+%% read as a separator, so the coder doubles it (7.4.8.2); without a format a
+%% percent is an ordinary character of Table 1.
+gs1_percent_escaping(_Config) ->
+    [Part] = bar_qrcode:make_parts([{alphanumeric, <<"A%B">>}], parse(#{format => gs1})),
+    ?assertEqual([{alphanumeric, 3, <<"A%%B">>}], maps:get(plan, Part)),
+    [Plain] = bar_qrcode:make_parts([{alphanumeric, <<"A%B">>}], parse(#{})),
+    ?assertEqual([{alphanumeric, 3, <<"A%B">>}], maps:get(plan, Plain)).
+
+%% A message with separators that does not fit into one symbol is cut into a
+%% set (9.5): the separators have become data, so they survive the cut like
+%% any other data, and read as one stream the parts are the message again.
+gs1_split_keeps_separators(_Config) ->
+    Field = <<"0102030405060708091011121314151617181920">>,
+    Requests = lists:join(fnc1, lists:duplicate(8, {numeric, Field})),
+    Parts = bar_qrcode:make_parts(Requests, parse(#{format => gs1,
+                                                    structured => true,
+                                                    version => 4})),
+    ?assert(length(Parts) > 1),
+    %% The separators stand between the numeric fields as the percent data of
+    %% 7.4.8.2, and a segment may be cut at a character boundary, but nothing
+    %% is lost.
+    ?assertEqual(iolist_to_binary(lists:join(<<"%">>, lists:duplicate(8, Field))),
+                 iolist_to_binary(lists:flatten(
+                   [[Chunk || {_Mode, _Eci, Chunk} <- maps:get(plan, Part)]
+                    || Part <- Parts]))).
+
+%% The parity byte of a set counts every separator as the GS byte it stands
+%% for (DESIGN 2.2): four copies of one field XOR to nothing, and three
+%% separators leave the GS byte itself.
+gs1_parity_counts_separators(_Config) ->
+    Field = <<"0102030405060708091011121314151617181920">>,
+    Requests = lists:join(fnc1, lists:duplicate(4, {numeric, Field})),
+    Parts = bar_qrcode:make_parts(Requests, parse(#{format => gs1,
+                                                    structured => true,
+                                                    version => 1})),
+    ?assert(length(Parts) > 1),
+    lists:foreach(fun(Part) ->
+                          <<_:12, Parity:8, _:4>> = maps:get(header, Part),
+                          ?assertEqual(16#1D, Parity)
+                  end,
+                  Parts).
+
+%% The second position of 7.4.8.3 names an AIM application specification:
+%% the mode indicator 1001 and the application indicator byte behind it — a
+%% number by its value, a letter by its ASCII value plus 100.  The separators
+%% of an AIM message are folded into data as in GS1.
+aim_header(_Config) ->
+    [Number] = bar_qrcode:make_parts([{auto, <<"AB12">>}], parse(#{format => {aim, 37}})),
+    ?assertEqual(<<2#1001:4, 37:8>>, maps:get(header, Number)),
+    [Letter] = bar_qrcode:make_parts([{auto, <<"AB12">>}], parse(#{format => {aim, $a}})),
+    ?assertEqual(<<2#1001:4, 197:8>>, maps:get(header, Letter)),
+    [Part] = bar_qrcode:make_parts([{numeric, <<"12">>}, fnc1, {numeric, <<"34">>}],
+                                   parse(#{format => {aim, 37}})),
+    ?assertEqual([{numeric, 3, <<"12">>},
+                  {alphanumeric, 3, <<"%">>},
+                  {numeric, 3, <<"34">>}],
+                 maps:get(plan, Part)).
+
+%% The interpretation of the byte data (7.4.2): the default of QR is ECI 3,
+%% ISO/IEC 8859-1, and byte data under it needs no header — the stream starts
+%% with the mode indicator of the segment.
+eci_default_is_quiet(_Config) ->
+    [Part] = bar_qrcode:make_parts([{byte, <<"AB">>}], parse(#{})),
+    ?assertEqual([{byte, 3, <<"AB">>}], maps:get(plan, Part)),
+    ?assertEqual(<<2#0100:4, 2:8, $A:8, $B:8, 0:4>>,
+                 plan_to_bits(maps:get(plan, Part), 1,
+                              maps:get(data_bits, Part))).
+
+%% An ECI number names the interpretation of the byte data: the header 0111
+%% stands in front of the segment that needs it, and the designation is 8, 16
+%% or 24 bits wide, marked by its leading bits (7.4.2.2, Table 4).  The
+%% default interpretation is named again when the data returns to it.
+eci_names_the_interpretation(_Config) ->
+    ?assertEqual(<<2#0100:4, 1:8, $A:8, 0:4>>, eci_bits(3)),
+    lists:foreach(
+      fun({Eci, Designation}) ->
+              ?assertEqual(<<2#0111:4, Designation/bitstring, 2#0100:4, 1:8, $A:8, 0:4>>,
+                           eci_bits(Eci),
+                           [{comment, io_lib:format("ECI ~p", [Eci])}])
+      end,
+      [{9, <<0:1, 9:7>>}, {127, <<0:1, 127:7>>},
+       {128, <<2:2, 128:14>>}, {16383, <<2:2, 16383:14>>},
+       {16384, <<6:3, 16384:21>>}, {16777215, <<6:3, 16777215:21>>}]).
+
+%% The interpretation in effect lasts until the next ECI header: a switch
+%% inside the stream stands in front of the segment that needs it, and the
+%% segments of the other modes neither switch nor are switched.
+eci_switches_mid_stream(_Config) ->
+    Requests = [{byte, 9, <<"A">>}, {numeric, <<"1">>}, {byte, 3, <<"B">>}],
+    Part = hd(bar_qrcode:make_parts(Requests, parse(#{}))),
+    #{version := Version, data_bits := DataBits} = Part,
+    ?assertEqual(<<2#0111:4, 0:1, 9:7,
+                   2#0100:4, 1:8, $A:8,
+                   2#0001:4, 1:10, 1:4,
+                   2#0111:4, 0:1, 3:7,
+                   2#0100:4, 1:8, $B:8,
+                   0:4>>,
+                 plan_to_bits(maps:get(plan, Part), Version, DataBits)).
+
+%% The ECI header is paid for out of the data: byte data that fits version 1
+%% at level l needs version 2 with an ECI header of 12 bits in front.
+eci_costs_bits(_Config) ->
+    Data = binary:copy(<<16#80>>, 17),
+    {W, _H, _B} = encode(Data, #{ecc_level => l}),
+    ?assertEqual({29, 29}, {W, _H}),
+    {W2, _H2, _B2} = encode(Data, #{ecc_level => l, eci => 9}),
+    ?assertEqual({33, 33}, {W2, _H2}).
+
+%% What a reader hands back for a GS1 message is its fields divided by the GS
+%% character, and the coder takes them back in that form: a blob with GS
+%% separators under a format is the message itself (DESIGN 2.3).  An empty
+%% element is an error; without a format a raw GS is data like any other.
+decoded_text_round_trip(_Config) ->
+    Options = #{format => gs1},
+    ?assertEqual(encode_segments([{auto, <<"AB">>}, fnc1, {auto, <<"CD">>}], Options),
+                 encode(<<"AB", 16#1D, "CD">>, Options)),
+    ?assertEqual({invalid_request, empty_gs1_field},
+                 reason(fun() -> encode(<<16#1D>>, Options) end)),
+    ?assertEqual({invalid_request, empty_gs1_field},
+                 reason(fun() -> encode(<<"AB", 16#1D>>, Options) end)),
+    [Plain] = bar_qrcode:make_parts([{auto, <<"AB", 16#1D, "CD">>}], parse(#{})),
+    ?assertEqual([{byte, 3, <<"AB", 16#1D, "CD">>}], maps:get(plan, Plain)).
 
 %% The options as the coder itself parses them: the tests above look inside
 %% the parts, which the public entry point does not hand out.
@@ -249,6 +464,19 @@ parse(Options) ->
 
 plan_to_bits(Plan, Version, DataBits) ->
     bar_qrcode:plan_to_bits(Plan, Version, DataBits).
+
+%% The header of a part and the bits of its plan: the data stream of one
+%% symbol as the coder writes it, terminator included.
+symbol_bits(Part, Version) ->
+    <<(maps:get(header, Part))/bitstring,
+      (plan_to_bits(maps:get(plan, Part), Version,
+                    maps:get(data_bits, Part)))/bitstring>>.
+
+%% The bits of one byte segment under an ECI number, terminator included.
+eci_bits(Eci) ->
+    Part = hd(bar_qrcode:make_parts([{byte, <<"A">>}], parse(#{eci => Eci}))),
+    plan_to_bits(maps:get(plan, Part), maps:get(version, Part),
+                 maps:get(data_bits, Part)).
 
 
 
@@ -463,7 +691,7 @@ auto_mode_switch(_Config) ->
     Plan = plan_of(Payload, m),
     ?assertEqual(3, length(Plan),
                  [{comment, "the payload must be split into several segments"}]),
-    ?assertEqual({alphanumeric, <<"AB1234567890AB1234567890AB">>}, hd(Plan)),
+    ?assertEqual({alphanumeric, 3, <<"AB1234567890AB1234567890AB">>}, hd(Plan)),
     ?assertEqual(21 + 4 * (2 - 1) + 2 * ?QUIET_ZONE, W),   % version 2
     Explicit = encode_segments(Plan, #{ecc_level => m}),
     ?assertEqual({W, _H, _B}, Explicit).

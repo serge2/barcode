@@ -59,13 +59,14 @@ fits into one, more than one when it is carried by a set:
 Settings of the QR code
 -----------------------
 
-| setting           | values                 | default                        |
-|-------------------|------------------------|--------------------------------|
-| `ecc_level`       | `l`, `m`, `q`, `h`     | `h`                            |
-| `version`         | 1..40                  | the smallest version that fits |
-| `quiet_zone_size` | modules, 0 and up      | 4                              |
-| `structured`      | `true`, `false`        | `false`                        |
-| `fnc1`            | `true`, `false`        | `false`                        |
+| setting           | values                      | default                        |
+|-------------------|-----------------------------|--------------------------------|
+| `ecc_level`       | `l`, `m`, `q`, `h`          | `h`                            |
+| `version`         | 1..40                       | the smallest version that fits |
+| `quiet_zone_size` | modules, 0 and up           | 4                              |
+| `structured`      | `true`, `false`             | `false`                        |
+| `format`          | `none`, `gs1`, `{aim, Ind}` | `none`                         |
+| `eci`             | 0..16777215                 | 3, the interpretation of QR    |
 
 The version of a QR code and its error correction level are chosen as
 follows:
@@ -93,12 +94,121 @@ Symbols = bar_qrcode:encode(LongText, #{structured => true, version => 4}),
  || {N, {W,H,B}} <- lists:zip(lists:seq(1, length(Symbols)), Symbols)].
 ```
 
-`fnc1 => true` puts the FNC1 mode indicator at the start of the code: it
-tells a reader to read the characters that follow as GS1 data elements.  A
-set carries it in every one of its symbols, not only in the first one, and
-it takes four bits of the data of every symbol.  The library writes the
-indicator only: it does not know the table of application identifiers and
-does not check your text against it.
+The message of a QR code
+------------------------
+
+A QR code carries a message.  A message whose modes you want to control is
+given as a list of segments: `{Mode, Data}` with the mode `numeric`,
+`alphanumeric`, `byte` or `auto` — the last one asks the coder to choose
+the mode itself, switching it inside the segment where that pays.  A byte
+segment may also name the interpretation of its bytes —
+`{byte, Eci, Data}`.  A GS1 or AIM message is given the way a reader hands
+it back: as the text of the message, its data elements divided by the GS
+character.  The coder folds every separator into the data itself, the way
+the standard says field separators are folded — as the `%` character of the
+alphanumeric mode or the GS byte of the byte mode — so that the plan you
+can look at holds segments only.  A plain binary is one `auto` segment,
+the simplest way to give a text.
+
+The whole way of the message, from what you give to what you get:
+
+```
+what you give                            the settings you name
+──────────────────────────────────────    ─────────────────────────────────
+{numeric, Bin} | {alphanumeric, Bin} |   format => none | gs1 | {aim, Ind}
+{byte, Bin} | {byte, Eci, Bin} |         eci => N        (the interpretation
+{auto, Bin}, or a blob divided           of the bytes)   structured => true
+at the GS character
+                                         version         ecc_level
+                 │
+                 ▼
+  ┌────────────────────────────────────────────────────────────────────┐
+  │ the plan: the modes settled (auto is optimized over the character  │
+  │ classes), the separators folded into the % and GS data of the      │
+  │ segments, the interpretation of every byte segment settled         │
+  └────────────────────────────────────────────────────────────────────┘
+                 │
+                 ▼   cut, when asked, into what one symbol carries
+  ┌────────────────────────────────────────────────────────────────────┐
+  │ the bits of one symbol:                                            │
+  │                                                                    │
+  │ [set header] [format marker] [segments]              [term] [pad]  │
+  │  20 bits, a   0101 for GS1,    each segment:          ≤ 4   0xEC,  │
+  │  set only     1001 + byte      [ECI header?] +        bits  0x11   │
+  │               for AIM          mode + count + data                 │
+  └────────────────────────────────────────────────────────────────────┘
+                 │
+                 ▼
+  the recovery codes, the matrix of modules, the best of the eight
+  masks, the quiet zone
+                 │
+                 ▼
+[{Width, Height, Bitmap}] — one symbol, or the parts of a set
+in their order
+```
+
+Examples of the modes and their combinations:
+
+```erlang
+%% a plain text: one auto segment, the coder chooses the modes
+[{W, H, B}] = bar_qrcode:encode(<<"Order 42, ship by Dec 31">>, #{}).
+
+%% the modes you name yourself, mixed in one message
+bar_qrcode:encode([{numeric,      <<"4006381333931">>},
+                   {alphanumeric, <<"ABC-123">>},
+                   {byte,         <<0, 255>>}],
+                  #{ecc_level => m}).
+
+%% auto, where the coder switches the mode at a boundary of the classes
+bar_qrcode:encode([{auto, <<"AB1234567890AB">>}], #{}).
+
+%% GS1 (11.3): the message itself — the data elements divided by the GS
+%% character, the way a reader hands them back, and the 0101 header at the
+%% head of the data.  GS1 asks for a separator after a field of variable
+%% length when more fields follow: after the batch, not after the GTIN or
+%% after the serial that ends the message.  Adjacent fields of one
+%% character class are merged, so the symbol stays small
+Gtin   = <<"0104012345600003">>,
+Date   = <<"17261231">>,
+Batch  = <<"10ABC123">>,
+Serial = <<"21XY7">>,
+bar_qrcode:encode(<<Gtin/binary, Date/binary, Batch/binary, 16#1D, Serial/binary>>,
+                  #{format => gs1}).
+
+%% AIM application specifications: the second position, the mode 1001 and
+%% the application indicator — a number 0..99 or a letter of the Latin
+%% alphabet, the latter coded as its ASCII value plus 100.  The separators
+%% of an AIM message are folded into the data as in GS1
+bar_qrcode:encode(<<"AB12", 16#1D, "CD34">>, #{format => {aim, 37}}).
+
+%% the interpretation of the byte data: the default of QR is ECI 3,
+%% ISO/IEC 8859-1, and needs no header; a set of the registry is named by
+%% its number — ECI 7, for instance, is the Cyrillic set of annex DA of
+%% the standard, and the bytes have to be in that set already
+bar_qrcode:encode([{byte, CyrillicIn8859_5}], #{eci => 7}).
+
+%% a long GS1 message as a set: every symbol of the set carries the format
+%% marker, and the parts agree on the parity byte of the set
+bar_qrcode:encode(LongGs1Message, #{format => gs1, structured => true,
+                                    version => 4}).
+```
+
+`format` names the format of the whole message — the FNC1 header of
+7.4.8: `gs1` is the first position, the header 0101 that tells a reader
+to read the data as GS1 data elements; `{aim, Indicator}` is the second
+position, the header 1001 with the application indicator byte of the AIM
+international application specifications.  The two are one state of a
+symbol and cannot be combined; a set carries the marker in every one of
+its symbols, not only in the first one, and the marker costs bits of the
+data of every symbol.  The library writes the marker only: it does not
+know the table of application identifiers and does not check your text
+against it.  While a format is on, a percent in the alphanumeric data is
+doubled, because a reader reads a percent there as a separator; without
+a format it is an ordinary character.
+
+The details of the message — where each capability of the standard lives,
+how the separators are folded, what the parity byte of a set counts — are
+written down in [DESIGN_qrcode_message_api.md](DESIGN_qrcode_message_api.md).
 
 Other codes have no settings yet.
 

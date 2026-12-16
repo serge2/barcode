@@ -10,9 +10,13 @@
 % Alpha-Digits mode  - yes
 % Kanji mode  - no
 % Mixed mode  - yes, the data is a list of mode tagged segments
-% Extended channel intertretations (ECI) - no
+% Extended channel interpretations (ECI) - yes
 % Structured append mode  - yes
-% FNC1  - yes, the first position indicator of GS1 formatting
+% FNC1  - yes, both positions: the GS1 format (first) and the AIM
+%         application specifications (second); a formatted message comes in
+%         as a blob whose GS characters divide the elements, and the coder
+%         folds the separators into the data itself, see
+%         DESIGN_qrcode_message_api.md
 
 -export([
          encode/2,
@@ -42,22 +46,44 @@
 %% mode is named here so the segment type does not change when it is added.
 -type mode() :: numeric | alphanumeric | byte.
 
-%% A piece of data with the mode it has to be encoded in.  `auto' asks the
-%% encoder to choose the mode, possibly switching it inside the piece.
-%% A piece of data with the mode it has to be encoded in.  `auto' asks the
-%% encoder to choose the mode, possibly switching it inside the piece.
--type request() :: {mode() | auto, binary()}.
+%% An interpretation number of 7.4.2: the AIM registry value of the character
+%% set (or other interpretation) of the byte values that follow.  3 is the
+%% interpretation of QR by default, ISO/IEC 8859-1, and needs no header.
+-type eci() :: 0..16777215.
 
-%% A piece of data with the mode it will be encoded in.
--type segment() :: {mode(), binary()}.
+%% The application indicator of 7.4.8.3: a letter of the Latin alphabet, coded
+%% as its ASCII value plus 100, or a two-digit number, coded as its value.
+-type aim_indicator() :: char() | 0..99.
+
+%% A piece of the message: data with the mode it has to be encoded in — the
+%% byte mode may name the interpretation of its bytes, and a mode of its own
+%% is none of the others.  `auto' asks the encoder to choose the mode,
+%% possibly switching it inside the piece.  A GS1 or AIM message is given as
+%% the blob the settings name a format for: its fields, divided by the GS
+%% character, become `auto' pieces with a separator between them, so the
+%% separator is the work of the coder (7.4.8.2), not a piece of the request.
+-type request() :: {mode() | auto, binary()}
+                 | {byte, eci(), binary()}.
+
+%% A piece of the data stream once its mode is settled: the data with its
+%% mode and its interpretation, or the separator of a formatted message not
+%% yet folded into data.  The separator is internal to the coder — a blob
+%% hands it over as the GS character that divides the fields — and it costs
+%% no character of its own, but the data it becomes is data, so everything
+%% that counts bits or cuts the stream walks over the folded plan and sees
+%% only segments.
+-type item() :: {mode(), eci(), binary()} | fnc1.
+
+%% A segment of the folded plan: data with its mode and interpretation.
+-type segment() :: {mode(), eci(), binary()}.
 
 %% The character count indicator width in bits for every mode of a version
 %% group (7.4.1, Table 3).
 %% The width of the character count indicator of a mode, zero for a mode
 %% indicator that carries no characters at all.
-%% The payload seen through one version's tables: its segments, the widths of
-%% the character count indicators they were planned against, and the bits the
-%% settings reserve in front of the data of a symbol.
+%% The payload seen through one version's tables: its folded plan of segments,
+%% the widths of the character count indicators they were planned against, and
+%% the bits the settings reserve in front of the data of a symbol.
 -type planned() :: {[segment()], cci_widths(), non_neg_integer()}.
 
 -type cci_widths() :: #{mode() => non_neg_integer()}.
@@ -66,7 +92,7 @@
                            ecc_level => ecc_level(),
                            max_bits => pos_integer(),
                            ecc_spec => ecc_spec(),
-                           plan => [request()],
+                           plan => [segment()],
                            bits => pos_integer()}.
 
 %% The keys are optional: the encoder fills in what the caller left out, and
@@ -97,7 +123,8 @@
                      version => version() | undefined,         % Default - the smallest fitting one
                      quiet_zone_size => non_neg_integer(),     % Default - 4
                      structured => boolean(),                  % Default - false
-                     fnc1 => boolean()                         % Default - false
+                     format => none | gs1 | {aim, aim_indicator()}, % Default - none
+                     eci => eci()                              % Default - 3, ISO/IEC 8859-1
                     }.
 
 
@@ -290,6 +317,14 @@
 -define(MI_FNC1_SECOND_POSITION,  <<2#1001:4>>).
 -define(MI_TERMINATOR,            <<2#0000:4>>).
 
+%% The interpretation of QR by default (7.3.2): ISO/IEC 8859-1, ECI 3, the one
+%% a byte segment is read in when no ECI header names another; the widest
+%% designation of 7.4.2.2 is 24 bits; and the GS character a separator stands
+%% for, the byte value it carries into the data and into the parity of a set.
+-define(ECI_DEFAULT, 3).
+-define(ECI_MAX, 16777215).
+-define(GS, 16#1D).
+
 
 -define(ALIGNMENT_BLOCKS,
         [                                % Version
@@ -441,11 +476,30 @@
 -spec encode(binary(), options()) -> [symbol()] | no_return();
       ([request()], options()) -> [symbol()] | no_return().
 encode(Data, Options) when is_binary(Data) ->
-    encode([{auto, Data}], Options);
-encode(Segments, Options) when is_list(Segments) ->
-    Parsed = parse_options(Options),              % 5.5  what was asked for
-    Parts = make_parts(Segments, Parsed),         % 5.4, 9.5 the data of every symbol
+    Parsed = parse_options(Options),
+    encode_parsed(blob_requests(Data, Parsed), Parsed);
+encode(Requests, Options) when is_list(Requests) ->
+    encode_parsed(Requests, parse_options(Options)).
+
+encode_parsed(Requests, Parsed) ->
+    Parts = make_parts(Requests, Parsed),         % 5.4, 9.5 the data of every symbol
     [symbol(Part, Parsed) || Part <- Parts].      % 7.4-8.9 the picture of one symbol
+
+%% A plain blob as one request — or, in the formats that divide a message
+%% into data elements, as the elements a reader hands back, divided by the GS
+%% character: the decoded form of a GS1 or AIM message is its input form, and
+%% a raw GS inside such data can only be a separator (DESIGN 2.3).  An empty
+%% element is an error, never a silent field of no data.
+blob_requests(Data, #{format := Format}) when Format =/= none ->
+    Fields = binary:split(Data, <<?GS>>, [global]),
+    case lists:member(<<>>, Fields) of
+        true ->
+            error({invalid_request, empty_gs1_field});
+        false ->
+            lists:join(fnc1, [{auto, F} || F <- Fields])
+    end;
+blob_requests(Data, _Options) ->
+    [{auto, Data}].
 
 
 %% The only place that reads the options.  A wrong or unknown key is an
@@ -455,7 +509,8 @@ encode(Segments, Options) when is_list(Segments) ->
 parse_options(Options) ->
     maps:fold(fun(Key, Value, Acc) -> check_option(Key, Value, Acc) end,
               #{ecc_level => undefined, version => undefined,
-                quiet_zone_size => 4, structured => false, fnc1 => false},
+                quiet_zone_size => 4, structured => false,
+                format => none, eci => ?ECI_DEFAULT},
               Options).
 
 
@@ -468,10 +523,32 @@ check_option(quiet_zone_size, Value, Acc) when is_integer(Value), Value >= 0 ->
     Acc#{quiet_zone_size => Value};
 check_option(structured, Value, Acc) when Value =:= true; Value =:= false ->
     Acc#{structured => Value};
-check_option(fnc1, Value, Acc) when Value =:= true; Value =:= false ->
-    Acc#{fnc1 => Value};
+check_option(format, none, Acc) ->
+    Acc#{format => none};
+check_option(format, gs1, Acc) ->
+    Acc#{format => gs1};
+check_option(format, {aim, Indicator}, Acc) when is_integer(Indicator) ->
+    case check_aim_indicator(Indicator) of
+        true ->
+            Acc#{format => {aim, Indicator}};
+        false ->
+            error({invalid_option, format, {aim, Indicator}})
+    end;
+check_option(eci, Value, Acc) when is_integer(Value), Value >= 0, Value =< ?ECI_MAX ->
+    Acc#{eci => Value};
 check_option(Key, Value, _Acc) ->
     error({invalid_option, Key, Value}).
+
+
+%% The application indicator of 7.4.8.3: a letter of the Latin alphabet or a
+%% two-digit number, and nothing else.
+check_aim_indicator(Ch) when (Ch >= $a andalso Ch =< $z) orelse
+                             (Ch >= $A andalso Ch =< $Z) ->
+    true;
+check_aim_indicator(Number) when is_integer(Number), Number >= 0, Number =< 99 ->
+    true;
+check_aim_indicator(_) ->
+    false.
 
 
 %% The parts the message is cut into.  A plain message takes the version and
@@ -489,11 +566,29 @@ make_parts(Requests, Options) ->
 
 
 %% The bits a symbol carries in front of its data because of the settings, as
-%% the header of the part that owns them.  GS1 formatting (11.3) asks for the
-%% FNC1 mode indicator at the first position of the data; like the header of a
-%% set it belongs to every symbol and is not a segment of the message.
-prefix(#{fnc1 := true}) -> ?MI_FNC1_FIRST_POSITION;
-prefix(_Options) -> <<>>.
+%% the header of the part that owns them.  The mode of 7.4.8 names the format
+%% of the whole message and stands once at the head of the data of every
+%% symbol of the set, after the header of the set: the first position for GS1,
+%% the second with its application indicator for an AIM specification.  The
+%% two are one state of a symbol and cannot share it; where a separator of
+%% data elements stands is said by the message itself, and the separator is
+%% data of 7.4.8.2, not a header.  Like the header of a set, this marker is
+%% not a segment of the message.
+prefix(#{format := gs1}) ->
+    ?MI_FNC1_FIRST_POSITION;
+prefix(#{format := {aim, Indicator}}) ->
+    <<?MI_FNC1_SECOND_POSITION/bitstring, (aim_indicator_byte(Indicator)):8>>;
+prefix(_Options) ->
+    <<>>.
+
+
+%% The application indicator as the byte of 7.4.8.3: a letter by its ASCII
+%% value plus 100, a number by its value.
+aim_indicator_byte(Ch) when (Ch >= $a andalso Ch =< $z) orelse
+                            (Ch >= $A andalso Ch =< $Z) ->
+    Ch + 100;
+aim_indicator_byte(Number) when is_integer(Number) ->
+    Number.
 
 
 %% Structured append of 9.5: the message keeps one mode plan for all its
@@ -503,10 +598,9 @@ prefix(_Options) -> <<>>.
 -spec structured_parts([request()], options()) -> [part()] | no_return().
 structured_parts(Requests, #{version := Version, ecc_level := Level} = Options)
   when Version =/= undefined ->
-    Checked = check_requests(Requests),
-    Parity = parity_of(Checked),
+    Checked = check_requests(Requests, Options),
     Tried = [Parts || Try <- levels_to_try(Level),
-                      Parts <- [parts_at_version(Checked, Parity, Version, Try, Options)],
+                      Parts <- [parts_at_version(Checked, Version, Try, Options)],
                       Parts =/= undefined],
     case Tried of
         %% Data that turns out to fit into one symbol is a plain code: the
@@ -531,14 +625,19 @@ structured_parts(_Requests, _Options) ->
 
 %% The parts of one message at one version and level, or undefined when the
 %% message does not fit into a set the standard can describe.
--spec parts_at_version([request()], byte(), version(), ecc_level(), options()) ->
+-spec parts_at_version([item()], version(), ecc_level(), options()) ->
     [part()] | undefined.
-parts_at_version(Requests, Parity, Version, Level, Options) ->
+parts_at_version(Requests, Version, Level, Options) ->
     Prefix = prefix(Options),
     case lists:keyfind({Version, Level}, 1, ?CAPACITY) of
         {_, {MaxBits, EccSpec}} ->
             Cci = cci(Version),
-            Plan = plan_segments(Requests, Cci),
+            Items = plan_segments(Requests, Cci, maps:get(eci, Options)),
+            %% The parity is the XOR of the message as it was given, the
+            %% separator counting as the GS it stands for; the folded plan is
+            %% the data the parts carry.
+            Parity = parity_of(Items),
+            Plan = fold_separators(Items, maps:get(format, Options) =/= none),
             Budget = MaxBits - ?STRUCTURED_HEADER_BITS - bit_size(Prefix),
             case split_plan(Plan, Cci, Budget) of
                 {Split, []} when length(Split) =< ?MAX_PARTS ->
@@ -572,35 +671,47 @@ split_plan(Plan, Cci, Budget, Acc) ->
         {Part, Rest} -> split_plan(Rest, Cci, Budget, [Part|Acc])
     end.
 
-
+%% The interpretation in effect travels with the walk: a part of a set is its
+%% own data stream, so every part starts at the default interpretation, and a
+%% byte segment under another one spends the bits of an ECI header with its
+%% data.  The plan here is folded: separators have become data already, and
+%% what is left to cut are segments only.
 -spec take_part([segment()], cci_widths(), pos_integer()) ->
     {[segment()], [segment()]}.
-take_part([{Mode, Data}|Rest], Cci, Budget) ->
-    take_part([{Mode, Data}|Rest], Cci, Budget, [], 0);
-take_part([], _Cci, _Budget) ->
-    {[], []}.
+take_part(Plan, Cci, Budget) ->
+    take_part(Plan, Cci, Budget, [], ?ECI_DEFAULT, 0).
 
-take_part([{Mode, Data}|Rest], Cci, Budget, Acc, Used) ->
-    Overhead = 4 + maps:get(Mode, Cci),
+take_part([{Mode, Eci, Data}|Rest], Cci, Budget, Acc, Current, Used) ->
+    Switch = bit_size(eci_switch(Mode, Eci, Current)),
+    Overhead = Switch + 4 + maps:get(Mode, Cci),
     Free = Budget - Used - Overhead,
     %% The mode says how much fits into the bits left, the segment says how
     %% much there is to take at all.
     Chars = min(fit_chars(Mode, Free, Cci), byte_size(Data)),
+    Current2 = next_eci(Mode, Eci, Current),
     case Chars of
-        0 when Acc =:= [] -> {[], [{Mode, Data}|Rest]};
-        0 -> {lists:reverse(Acc), [{Mode, Data}|Rest]};
+        0 when Acc =:= [] -> {[], [{Mode, Eci, Data}|Rest]};
+        0 -> {lists:reverse(Acc), [{Mode, Eci, Data}|Rest]};
         Chars ->
             Taken = binary:part(Data, 0, Chars),
             Left = binary:part(Data, Chars, byte_size(Data) - Chars),
+            Payload = payload_bits(Mode, Chars),
             case Left of
-                <<>> -> take_part(Rest, Cci, Budget, [{Mode, Taken}|Acc],
-                                  Used + Overhead + payload_bits(Mode, Chars));
-                _ -> take_part([{Mode, Left}|Rest], Cci, Budget, [{Mode, Taken}|Acc],
-                               Used + Overhead + payload_bits(Mode, Chars))
+                <<>> -> take_part(Rest, Cci, Budget,
+                                  [{Mode, Eci, Taken}|Acc], Current2,
+                                  Used + Overhead + Payload);
+                %% A segment cut in two leaves its mode and character count in
+                %% both pieces: the second half is a segment of its own now,
+                %% at the head of the next part's stream, with its own ECI
+                %% header to spend if it needs one.
+                _ -> take_part([{Mode, Eci, Left}|Rest], Cci, Budget,
+                               [{Mode, Eci, Taken}|Acc], Current2,
+                               Used + Overhead + Payload)
             end
     end;
-take_part([], _Cci, _Budget, Acc, _Used) ->
+take_part([], _Cci, _Budget, Acc, _Current, _Used) ->
     {lists:reverse(Acc), []}.
+
 
 
 %% How many characters of the mode still fit into the bits left: the whole
@@ -617,11 +728,23 @@ more_chars(Mode, Free, Chars) ->
     end.
 
 
-%% The parity byte of 9.5: the XOR of the bytes of the message as it was
-%% given, before it was cut into parts.
--spec parity_of([request()]) -> byte().
-parity_of(Requests) ->
-    lists:foldl(fun({_Mode, Data}, Acc) -> xor_bytes(Acc, Data) end, 0, Requests).
+%% The parity byte of the header of a set: the XOR of the byte values of the
+%% input data of the whole message, taken before that data was cut into the
+%% blocks of the set, with the mode indicators, the character count indicators,
+%% the terminator and the pad characters named as standing outside of the sum.
+%% So it is the message as it was handed over, not the codewords of a symbol:
+%% the parts of one set may differ in version and in mode, and the byte has to
+%% name the one message they all carry.  A separator counts as the GS byte it
+%% stands for — the byte value it carries into the data whatever its carrier
+%% is, 7.4.8.2 — and the doubling of a literal percent stands outside, the
+%% input had one percent.
+-spec parity_of([item()]) -> byte().
+parity_of(Items) ->
+    lists:foldl(fun(fnc1, Acc) -> Acc bxor ?GS;
+                   ({_Mode, _Eci, Data}, Acc) -> xor_bytes(Acc, Data)
+                end,
+                0,
+                Items).
 
 xor_bytes(Acc, <<>>) -> Acc;
 xor_bytes(Acc, <<Byte, Rest/binary>>) -> xor_bytes(Acc bxor Byte, Rest).
@@ -694,7 +817,7 @@ render(Matrix, Version, EccLevel, MaskType, QuietZoneSize) ->
 -spec analyze_data([request()], options(), ecc_level()) ->
     analysis_info() | no_return().
 analyze_data(Requests, Options, EccLevel) ->
-    Checked = check_requests(Requests),
+    Checked = check_requests(Requests, Options),
     case lists:flatmap(fun(Group) -> fitting_versions(Checked, Group, EccLevel, Options) end,
                        ?CCI_SIZE) of
         [AnalysisInfo|_] -> AnalysisInfo;
@@ -708,7 +831,7 @@ analyze_data(Requests, Options, EccLevel) ->
 %% smallest fitting version are used.
 -spec resolve([request()], options()) -> analysis_info() | no_return().
 resolve(Requests, Options) ->
-    Checked = check_requests(Requests),
+    Checked = check_requests(Requests, Options),
     Level = maps:get(ecc_level, Options),
     case maps:get(version, Options) of
         undefined ->
@@ -748,30 +871,46 @@ fit_at_version(Requests, Version, EccLevel, Options) ->
     fit(planned(Requests, cci(Version), Options), Version, EccLevel).
 
 
-%% Data of an explicitly requested mode has to be in the character set of
-%% that mode (5.4.10-5.4.13).  A byte request takes any binary, an `auto'
-%% request gets its mode from the optimizer.
--spec check_requests([request()]) -> [request()] | no_return().
-check_requests(Requests) when is_list(Requests), Requests =/= [] ->
-    [check_request(Request) || Request <- Requests];
-check_requests(Requests) ->
+%% Data of an explicitly requested mode has to be in the mode's own character
+%% set (5.4.10-5.4.13).  A byte request takes any binary and may name the
+%% interpretation of its bytes, an `auto' request gets its mode from the
+%% optimizer, and the separator of a formatted message carries no data at
+%% all.  The check is idempotent: the items it returns may be checked again
+%% on their way to the tables.
+-spec check_requests([request()], options()) -> [item()] | no_return().
+check_requests(Requests, Options) when is_list(Requests), Requests =/= [] ->
+    DefaultEci = maps:get(eci, Options),
+    [check_request(Request, DefaultEci) || Request <- Requests];
+check_requests(Requests, _Options) ->
     error({invalid_requests, Requests}).
 
 
-check_request({auto, Data}) when is_binary(Data) -> {auto, Data};
-check_request({byte, Data}) when is_binary(Data) -> {byte, Data};
-check_request({numeric, Data}) when is_binary(Data) ->
-    case first_out_of_mode(numeric, Data, 0) of
-        none -> {numeric, Data};
-        Position -> error({invalid_data_for_mode, numeric, Position})
-    end;
-check_request({alphanumeric, Data}) when is_binary(Data) ->
-    case first_out_of_mode(alphanumeric, Data, 0) of
-        none -> {alphanumeric, Data};
-        Position -> error({invalid_data_for_mode, alphanumeric, Position})
-    end;
-check_request(Request) ->
+%% The separator marker of the pipeline passes through untouched: a blob
+%% divides its fields at the GS character and puts a marker between them, and
+%% the fold that turns the marker into data happens after the plan is made.
+check_request(fnc1, _DefaultEci) -> fnc1;
+check_request({auto, Data}, _DefaultEci) when is_binary(Data) -> {auto, Data};
+check_request({byte, Data}, DefaultEci) when is_binary(Data) ->
+    {byte, DefaultEci, Data};
+check_request({byte, Eci, Data}, _DefaultEci)
+  when is_integer(Eci), Eci >= 0, Eci =< ?ECI_MAX, is_binary(Data) ->
+    {byte, Eci, Data};
+check_request({numeric, Data}, _DefaultEci) when is_binary(Data) ->
+    check_in_mode(numeric, Data);
+check_request({numeric, ?ECI_DEFAULT, Data}, _DefaultEci) when is_binary(Data) ->
+    check_in_mode(numeric, Data);
+check_request({alphanumeric, Data}, _DefaultEci) when is_binary(Data) ->
+    check_in_mode(alphanumeric, Data);
+check_request({alphanumeric, ?ECI_DEFAULT, Data}, _DefaultEci) when is_binary(Data) ->
+    check_in_mode(alphanumeric, Data);
+check_request(Request, _DefaultEci) ->
     error({invalid_request, Request}).
+
+check_in_mode(Mode, Data) ->
+    case first_out_of_mode(Mode, Data, 0) of
+        none -> {Mode, ?ECI_DEFAULT, Data};
+        Position -> error({invalid_data_for_mode, Mode, Position})
+    end.
 
 
 first_out_of_mode(_Mode, <<>>, _Position) -> none;
@@ -794,13 +933,18 @@ in_mode(_Mode, _Char) ->
     false.
 
 
-%% The requests turned into concrete segments: an `auto' request is split and
-%% given modes by the optimizer, an explicit one is taken as it was asked.
--spec plan_segments([request()], cci_widths()) -> [segment()].
-plan_segments(Requests, Cci) ->
-    lists:flatmap(fun({auto, Data}) -> optimize_auto(Data, Cci);
-                   (Segment) -> [Segment]
-                end, Requests).
+%% The requests turned into the items of the data stream: an `auto' request
+%% is split and given modes by the optimizer, an explicit one is taken as it
+%% was asked with its interpretation — the tag of the segment, else the one
+%% the settings named for the whole message — and a separator stays the
+%% marker it was named as until the fold turns it into data.
+-spec plan_segments([request()], cci_widths(), eci()) -> [item()].
+plan_segments(Requests, Cci, DefaultEci) ->
+    lists:flatmap(fun({auto, Data}) ->
+                          [{Mode, DefaultEci, Part}
+                           || {Mode, Part} <- optimize_auto(Data, Cci)];
+                     (Segment) -> [Segment]
+                  end, Requests).
 
 
 %% The same for a group of versions: they share the widths of the character
@@ -816,12 +960,14 @@ fitting_versions(Requests, Group, EccLevel, Options) ->
             Info =/= undefined].
 
 
-%% The payload as far as any version can be judged by it: the segments, the
-%% widths they were planned against, and the bits the settings take from the
-%% data of every symbol.
+%% The payload as far as any version can be judged by it: the folded plan of
+%% segments, the widths they were planned against, and the bits the settings
+%% take from the data of every symbol.
 -spec planned([request()], cci_widths(), options()) -> planned().
 planned(Requests, Cci, Options) ->
-    {plan_segments(Requests, Cci), Cci, bit_size(prefix(Options))}.
+    Items = plan_segments(Requests, Cci, maps:get(eci, Options)),
+    {fold_separators(Items, maps:get(format, Options) =/= none),
+     Cci, bit_size(prefix(Options))}.
 
 %% Does the planned payload fit into one version at one level?
 -spec fit(planned(), version(), ecc_level()) -> analysis_info() | undefined.
@@ -835,10 +981,18 @@ fit({Plan, Cci, Reserved}, Version, EccLevel) ->
     end.
 
 
-%% Bits the planned segments take in the data stream of a version group.
+%% Bits the planned segments take in the data stream of a version group: the
+%% packed segments plus the ECI headers the walk of the stream calls for, the
+%% interpretation in effect starting at the default of 7.3.2.
+-spec total_bits([segment()], cci_widths()) -> non_neg_integer().
 total_bits(Plan, Cci) ->
-    lists:sum([segment_bits(Mode, chars(Mode, Data), Cci)
-               || {Mode, Data} <- Plan]).
+    {Total, _Current} = lists:foldl(
+                          fun({Mode, Eci, Data}, {Acc, Current}) ->
+                                  {Acc + bit_size(eci_switch(Mode, Eci, Current))
+                                   + segment_bits(Mode, chars(Mode, Data), Cci),
+                                   next_eci(Mode, Eci, Current)}
+                          end, {0, ?ECI_DEFAULT}, Plan),
+    Total.
 
 
 %% The character count indicator widths of the version group (7.4.1 Table 3)
@@ -885,7 +1039,7 @@ chars(_Mode, Data) -> byte_size(Data).
 %% The plan of a request whose mode is free: the data is cut into runs of the
 %% exclusive subsets of Table J.1, every boundary between two runs is a
 %% candidate for a mode change, and the cheapest covering of the runs wins.
--spec optimize_auto(binary(), cci_widths()) -> [segment()].
+-spec optimize_auto(binary(), cci_widths()) -> [{mode(), binary()}].
 optimize_auto(Data, Cci) ->
     {_Cost, Plan} = mode_plan(runs(Data), Cci),
     [{Mode, binary:part(Data, Start, Chars)}
@@ -983,21 +1137,103 @@ count_of_rank({N1, N2, N3}, Rank) ->
 %% The data bit stream (5.4.9-5.4.13, 8.4.9)
 %% ---------------------------------------------------------------------------
 
-%% Every segment is written as the mode indicator, the character count
-%% indicator of the version and the packed characters.  The stream is closed
-%% with a terminator of up to four zero bits (8.4.9).
+%% The segments of the plan as the bits they take: every segment as the mode
+%% indicator, the character count indicator of the version and the packed
+%% characters, with an ECI header in front of a byte segment whose
+%% interpretation differs from the one in effect (7.4.2.1-7.4.2.3).
+-spec items_to_bits([segment()], version()) -> bitstring().
+items_to_bits(Plan, Version) ->
+    Cci = cci(Version),
+    element(1, lists:foldl(
+                fun({Mode, Eci, Data}, {Acc, Current}) ->
+                        Size = maps:get(Mode, Cci),
+                        Chars = chars(Mode, Data),
+                        {<<Acc/bitstring,
+                           (eci_switch(Mode, Eci, Current))/bitstring,
+                           (mode_indicator(Mode))/bitstring, Chars:Size,
+                           (mode_bits(Mode, Data))/bitstring>>,
+                         next_eci(Mode, Eci, Current)}
+                end, {<<>>, ?ECI_DEFAULT}, Plan)).
+
+%% The stream of the segments, closed with a terminator of up to four zero
+%% bits (8.4.9).  The stream starts at the default interpretation; a plan
+%% whose head carries an ECI header of its own is judged from that header on.
 -spec plan_to_bits([segment()], version(), pos_integer()) -> bitstring().
 plan_to_bits(Plan, Version, MaxBits) ->
-    Cci = cci(Version),
-    Bits = lists:foldl(
-             fun({Mode, Data}, Acc) ->
-                 Chars = chars(Mode, Data),
-                 Size = maps:get(Mode, Cci),
-                 <<Acc/bitstring, (mode_indicator(Mode))/bitstring, Chars:Size,
-                   (mode_bits(Mode, Data))/bitstring>>
-             end, <<>>, Plan),
+    Bits = items_to_bits(Plan, Version),
     TerminatorSize = min(4, MaxBits - bit_size(Bits)),
     <<Bits/bitstring, 0:TerminatorSize>>.
+
+
+%% ---------------------------------------------------------------------------
+%% The format of the message (7.4.8) and the interpretations of its bytes
+%% (7.4.2)
+%% ---------------------------------------------------------------------------
+
+%% The separators of the plan turned into the data of 7.4.8.2.  A literal
+%% percent of an alphanumeric segment is doubled first — while a format is
+%% on, a percent in the data of such a segment is read as a separator, so
+%% only `%%' means a percent — and then every separator becomes the marker
+%% the segment that follows it can carry as data: `%` in alphanumeric mode,
+%% the GS byte in byte mode.  A separator between two numeric segments rides
+%% the segment before it, and one with no carrier at all stands alone as the
+%% shortest alphanumeric segment.  What comes out is plain segments; the
+%% capacity, the split and the bit stream never see a marker again.
+-spec fold_separators([item()], boolean()) -> [segment()].
+fold_separators(Items, FormatOn) ->
+    lists:reverse(fold_back(escape_percents(Items, FormatOn), [])).
+
+escape_percents(Items, false) ->
+    Items;
+escape_percents(Items, true) ->
+    [escape_item(Item) || Item <- Items].
+
+escape_item({Mode, Eci, Data}) -> {Mode, Eci, escape_percents(Data)};
+escape_item(fnc1) -> fnc1.
+
+escape_percents(<<$%, Rest/binary>>) -> <<$%, $%, (escape_percents(Rest))/binary>>;
+escape_percents(<<Char, Rest/binary>>) -> <<Char, (escape_percents(Rest))/binary>>;
+escape_percents(<<>>) -> <<>>.
+
+%% The next segment carries the separator when it can, the one before it
+%% otherwise, and a marker stands alone when neither can.
+fold_back([fnc1, {alphanumeric, Eci, Data} | Rest], Acc) ->
+    fold_back(Rest, [{alphanumeric, Eci, <<$%, Data/binary>>} | Acc]);
+fold_back([fnc1, {byte, Eci, Data} | Rest], Acc) ->
+    fold_back(Rest, [{byte, Eci, <<?GS, Data/binary>>} | Acc]);
+fold_back([fnc1 | Rest], [{alphanumeric, Eci, Data} | Acc]) ->
+    fold_back(Rest, [{alphanumeric, Eci, <<Data/binary, $%>>} | Acc]);
+fold_back([fnc1 | Rest], [{byte, Eci, Data} | Acc]) ->
+    fold_back(Rest, [{byte, Eci, <<Data/binary, ?GS>>} | Acc]);
+fold_back([fnc1 | Rest], Acc) ->
+    fold_back([{alphanumeric, ?ECI_DEFAULT, <<$%>>} | Rest], Acc);
+fold_back([Item | Rest], Acc) ->
+    fold_back(Rest, [Item | Acc]);
+fold_back([], Acc) ->
+    Acc.
+
+
+%% The ECI header a segment switches the interpretation to, or nothing when
+%% the segment needs no switch: byte mode under an interpretation other than
+%% the one in effect.  The other modes carry character sets of their own
+%% (Table 1) and are read the same under every interpretation.
+-spec eci_switch(mode(), eci(), eci()) -> bitstring().
+eci_switch(byte, Eci, Eci) -> <<>>;
+eci_switch(byte, Eci, _Current) -> eci_header(Eci);
+eci_switch(_Mode, _Eci, _Current) -> <<>>.
+
+%% The interpretation in effect after the segment.
+next_eci(byte, Eci, _Current) -> Eci;
+next_eci(_Mode, _Eci, Current) -> Current.
+
+%% The header of 7.4.2.2, Table 4: the mode indicator and a designation of
+%% 8, 16 or 24 bits, marked by its leading bits.
+eci_header(Eci) when Eci =< 16#7F ->
+    <<?MI_ECI/bitstring, 0:1, Eci:7>>;
+eci_header(Eci) when Eci =< 16#3FFF ->
+    <<?MI_ECI/bitstring, 2:2, Eci:14>>;
+eci_header(Eci) ->
+    <<?MI_ECI/bitstring, 6:3, Eci:21>>.
 
 
 -spec cci(version()) -> cci_widths().
