@@ -29,7 +29,7 @@
          structured_header_of_a_part/1,
          structured_parity/1,
          structured_errors/1,
-         structured_single_is_plain/1,
+         structured_single_is_a_set/1,
          gs1_first_position/1,
          gs1_of_every_part/1,
          gs1_costs_four_bits/1,
@@ -45,6 +45,8 @@
          eci_names_the_interpretation/1,
          eci_switches_mid_stream/1,
          eci_costs_bits/1,
+         nul_bytes_are_data/1,
+         empty_message_is_a_symbol/1,
          decoded_text_round_trip/1]).
 
 -include_lib("stdlib/include/assert.hrl").
@@ -103,7 +105,7 @@ all() ->
      structured_header_of_a_part,
      structured_parity,
      structured_errors,
-     structured_single_is_plain,
+     structured_single_is_a_set,
      gs1_first_position,
      gs1_of_every_part,
      gs1_costs_four_bits,
@@ -119,6 +121,8 @@ all() ->
      eci_names_the_interpretation,
      eci_switches_mid_stream,
      eci_costs_bits,
+     nul_bytes_are_data,
+     empty_message_is_a_symbol,
      decoded_text_round_trip].
 
 suite() ->
@@ -218,13 +222,21 @@ structured_errors(_Config) ->
                      bar_qrcode:encode(binary:copy(<<"x">>, 4000),
                                        #{structured => true, version => 4})).
 
-%% Data that turns out to fit into one symbol is coded plainly, even though
-%% the caller asked for a set: the answer is the one symbol, with no header
-%% of a set in it.
-structured_single_is_plain(_Config) ->
+%% A message that fits into one symbol is a set of one when the caller asked
+%% for a set: the field of 9.5 counts the symbols of a set from one, so a
+%% single part is a legal set and says so with its header — position 0 of a
+%% set of one — instead of quietly becoming a plain symbol.
+structured_single_is_a_set(_Config) ->
     Data = <<"small">>,
-    ?assertEqual(encode(Data, #{version => 4}),
-                 hd(bar_qrcode:encode(Data, #{structured => true, version => 4}))).
+    Parts = bar_qrcode:make_parts([{auto, Data}],
+                                  parse(#{structured => true, version => 4})),
+    ?assertEqual(1, length(Parts)),
+    [Part] = Parts,
+    ?assertMatch(<<2#0011:4, 0:4, 0:4, _:8>>, maps:get(header, Part)),
+    %% and it is not the symbol the same text gives without the setting
+    Plain = bar_qrcode:encode(Data, #{version => 4}),
+    ?assertNotEqual(Plain, bar_qrcode:encode(Data, #{structured => true,
+                                                     version => 4})).
 
 %% The mode of 7.4.8: the format of the message stands at the head of the
 %% data of every symbol of the set and is 0101 for GS1.  Like the header of a
@@ -354,15 +366,16 @@ gs1_split_keeps_separators(_Config) ->
     ?assert(length(Parts) > 1),
     %% The separators stand between the numeric fields as the percent data of
     %% 7.4.8.2, and a segment may be cut at a character boundary, but nothing
-    %% is lost.
+    %% is lost; four fields of one class fold into one segment, percent and
+    %% all.
     ?assertEqual(iolist_to_binary(lists:join(<<"%">>, lists:duplicate(8, Field))),
                  iolist_to_binary(lists:flatten(
                    [[Chunk || {_Mode, _Eci, Chunk} <- maps:get(plan, Part)]
                     || Part <- Parts]))).
 
 %% The parity byte of a set counts every separator as the GS byte it stands
-%% for (DESIGN 2.2): four copies of one field XOR to nothing, and three
-%% separators leave the GS byte itself.
+%% for (9.5, and 7.4.8.2 for the byte itself): four copies of one field XOR
+%% to nothing, and three separators leave the GS byte alone.
 gs1_parity_counts_separators(_Config) ->
     Field = <<"0102030405060708091011121314151617181920">>,
     Requests = lists:join(fnc1, lists:duplicate(4, {numeric, Field})),
@@ -442,10 +455,36 @@ eci_costs_bits(_Config) ->
     {W2, _H2, _B2} = encode(Data, #{ecc_level => l, eci => 9}),
     ?assertEqual({33, 33}, {W2, _H2}).
 
+%% A byte of zero is data like any other (7.4.5): the byte mode packs the
+%% bytes of the segment as they are, so a zero stands in the codewords of the
+%% symbol and is not the end of the message.  A reader that stops at the first
+%% zero reads its own way, not the standard's.
+nul_bytes_are_data(_Config) ->
+    Data = <<0, 1, 0, 255>>,
+    Part = hd(bar_qrcode:make_parts([{auto, Data}],
+                                    parse(#{version => 1, ecc_level => l}))),
+    ?assertEqual([{byte, 3, Data}], maps:get(plan, Part)),
+    ?assertEqual(<<2#0100:4, 4:8, 0:8, 1:8, 0:8, 255:8, 0:4>>,
+                 plan_to_bits(maps:get(plan, Part), 1, maps:get(data_bits, Part))).
+
+%% A message of no data at all is still a message: the data of a symbol is
+%% then the terminator of 7.4.7 alone, and a reader reads it back as an empty
+%% text.  An empty list of segments is not a message of no data but no message
+%% at all, and is refused.
+empty_message_is_a_symbol(_Config) ->
+    [Part] = bar_qrcode:make_parts([{auto, <<>>}], parse(#{version => 1,
+                                                           ecc_level => l})),
+    ?assertEqual([], maps:get(plan, Part)),
+    ?assertEqual(<<0:4>>, plan_to_bits(maps:get(plan, Part), 1,
+                                       maps:get(data_bits, Part))),
+    {W, _H, _B} = encode(<<>>, #{version => 1, ecc_level => l}),
+    ?assertEqual({29, 29}, {W, _H}),
+    ?assertEqual({invalid_requests, []}, reason(fun() -> encode_segments([], #{}) end)).
+
 %% What a reader hands back for a GS1 message is its fields divided by the GS
 %% character, and the coder takes them back in that form: a blob with GS
-%% separators under a format is the message itself (DESIGN 2.3).  An empty
-%% element is an error; without a format a raw GS is data like any other.
+%% separators under a format is the message itself.  An empty element is an
+%% error; without a format a raw GS is data like any other.
 decoded_text_round_trip(_Config) ->
     Options = #{format => gs1},
     ?assertEqual(encode_segments([{auto, <<"AB">>}, fnc1, {auto, <<"CD">>}], Options),

@@ -15,8 +15,8 @@
 % FNC1  - yes, both positions: the GS1 format (first) and the AIM
 %         application specifications (second); a formatted message comes in
 %         as a blob whose GS characters divide the elements, and the coder
-%         folds the separators into the data itself, see
-%         DESIGN_qrcode_message_api.md
+%         folds the separators into the data itself as the percent of the
+%         alphanumeric mode or the GS byte of the byte mode (7.4.8.2)
 
 -export([
          encode/2,
@@ -488,7 +488,7 @@ encode_parsed(Requests, Parsed) ->
 %% A plain blob as one request — or, in the formats that divide a message
 %% into data elements, as the elements a reader hands back, divided by the GS
 %% character: the decoded form of a GS1 or AIM message is its input form, and
-%% a raw GS inside such data can only be a separator (DESIGN 2.3).  An empty
+%% a raw GS inside such data can only be a separator (7.4.8.2).  An empty
 %% element is an error, never a silent field of no data.
 blob_requests(Data, #{format := Format}) when Format =/= none ->
     Fields = binary:split(Data, <<?GS>>, [global]),
@@ -603,13 +603,10 @@ structured_parts(Requests, #{version := Version, ecc_level := Level} = Options)
                       Parts <- [parts_at_version(Checked, Version, Try, Options)],
                       Parts =/= undefined],
     case Tried of
-        %% Data that turns out to fit into one symbol is a plain code: the
-        %% caller asked for a set, the analysis said one is enough, and a
-        %% single symbol carrying a set header would only look stranger.
-        [[Part]|_] ->
-            Prefix = prefix(Options),
-            [Part#{header => Prefix,
-                   data_bits => maps:get(max_bits, Part) - bit_size(Prefix)}];
+        %% A set of one symbol is a set all the same: the caller asked for
+        %% one, and 9.5 says nothing against it — its field counts the
+        %% symbols of a set from one to sixteen, so a single part is a
+        %% legal set and carries the header of one.
         [Parts|_] ->
             Parts;
         [] ->

@@ -207,8 +207,46 @@ doubled, because a reader reads a percent there as a separator; without
 a format it is an ordinary character.
 
 The details of the message — where each capability of the standard lives,
-how the separators are folded, what the parity byte of a set counts — are
-written down in [DESIGN_qrcode_message_api.md](DESIGN_qrcode_message_api.md).
+how the separators are folded, what the parity byte of a set counts — follow
+the standard, ISO/IEC 18004, and are named by their clause wherever the
+code says them.
+
+What this coder does, and does not do
+-------------------------------------
+
+- A set of one symbol is still a set.  With `structured => true` you always
+  get the set header, even when the text fits into one symbol: the field of
+  9.5 counts the symbols of a set from one, so a single symbol of a set is a
+  legal code, and it is not quietly turned into a plain symbol.  The header
+  costs 20 bits of the data of that symbol, so ask for a set only when you
+  mean one; without the setting the same text gives a plain symbol.
+- A set needs the `version` named.  The library will not choose it for you,
+  because the size of a symbol is what says how many symbols the set has.
+- An empty message is a symbol: its data is the terminator alone, and a
+  reader reads it back as an empty text.  An empty *list* of segments is not
+  an empty message but no message, and is refused.
+- A byte of zero is ordinary data.  It stands in the codewords of the symbol
+  like any other byte; readers that cut the text at the first zero read
+  their own way, not the standard's.
+- No interpretation of the bytes is named unless you name it.  Byte data
+  under the default interpretation of the standard — ISO/IEC 8859-1 — is
+  written without an ECI header, which is what the standard asks for and
+  keeps the symbol small.  To be read as UTF-8 or as a Cyrillic set, name
+  the interpretation: `#{eci => 26}`, or `{byte, Eci, Data}` for one segment.
+- The modes of an `auto` segment are chosen by a search over the boundaries
+  of the character classes, which is a heuristic: the result is a valid and
+  small symbol, but it is not promised to be the smallest one possible.  A
+  `version` and an `ecc_level` you name are always kept; when the text does
+  not fit into them, the coder reports it rather than making the symbol
+  bigger.
+- The library knows the *format* of GS1 and AIM messages, not the table of
+  application identifiers: it puts the format marker and the separators you
+  gave it into the data, and neither checks your fields nor inserts a
+  separator your message needs between them.
+- Not implemented: Micro QR codes and the Kanji mode.
+- Only `encode/2` is a stable interface.  The other exported names exist for
+  the test suite, which checks the plan, the bits and the tables of the
+  coder one stage at a time, and they may change without notice.
 
 Other codes have no settings yet.
 
