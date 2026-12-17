@@ -42,7 +42,7 @@
 -type version() :: 1..40.
 -type ecc_spec() :: [{BlocksNum :: pos_integer(), TotalSize :: pos_integer(), DataSize :: pos_integer()}].
 
-%% Mode indicators of 5.4.10, Table 2.  Kanji is not implemented yet, but the
+%% Mode indicators of 7.4.1, Table 2.  Kanji is not implemented yet, but the
 %% mode is named here so the segment type does not change when it is added.
 -type mode() :: numeric | alphanumeric | byte.
 
@@ -78,7 +78,7 @@
 -type segment() :: {mode(), eci(), binary()}.
 
 %% The character count indicator width in bits for every mode of a version
-%% group (7.4.1, Table 3).
+%% group of 7.4.1, Table 3.
 %% The width of the character count indicator of a mode, zero for a mode
 %% indicator that carries no characters at all.
 %% The payload seen through one version's tables: its folded plan of segments,
@@ -99,7 +99,7 @@
 %% `undefined' is exactly that — a value still to be chosen.
 %% A module of the matrix while it is being built: either a module value or a
 %% marker of the pattern that owns it — f finder, t timing, a alignment,
-%% m format information, v version information, d data (7.8, 7.9).
+%% m format information, v version information, d data (7.7.2, 7.9, 7.10).
 %% A symbol as the coder reports it: the size in modules and the bitmap of
 %% the modules, dark being 1.
 -type symbol() :: {pos_integer(), pos_integer(), bitstring()}.
@@ -297,7 +297,7 @@
 
 
 % Characters Count Indicator
-% 7.4.1 Table 3
+% The character count indicator sizes of 7.4.1, Table 3
 -define(CCI_SIZE,
         [
          % StartLevel, FinishLevel, Digit, AlphaNum, Byte, Kanji
@@ -306,7 +306,7 @@
          {27, 40, 14, 13, 16, 12}        % Version 27-40
         ]).
 
-% Mode Indicator (Table 2)
+% Mode indicators of 7.4.1, Table 2
 -define(MI_ECI,                   <<2#0111:4>>).
 -define(MI_DIGIT,                 <<2#0001:4>>).
 -define(MI_ALPHANUMERIC,          <<2#0010:4>>).
@@ -326,6 +326,8 @@
 -define(GS, 16#1D).
 
 
+%% The coordinates of the central module of the alignment patterns, version
+%% by version: Annex E, Table E.1.
 -define(ALIGNMENT_BLOCKS,
         [                                % Version
          [],                             %  1
@@ -370,7 +372,7 @@
          [6, 30, 58, 86, 114, 142, 170]  % 40
         ]).
 
-% From the Table 1
+% The remainder bits of Table 7, the capacity table of 7.4.10
 -define(REMAINDER_BITS,
     [          %  Version 
         0,     %  1
@@ -451,9 +453,9 @@
           2#10000010,
           2#11111110>>).
 
-%% The structured append header of 9.5: the mode, the position of a part,
-%% one less than the number of the parts and the parity byte.  It carries no
-%% character count indicator, so its size is fixed.
+%% The structured append header of 8.1 and 8.2: the mode, the position of a
+%% part, one less than the number of the parts and the parity byte.  It
+%% carries no character count indicator, so its size is fixed.
 -define(STRUCTURED_HEADER_BITS, 20).
 
 %% Both fields of the sequence indicator are 4 bits.
@@ -463,7 +465,7 @@
 -define(FORMAT_INFO_POLY,  2#0000_0101_0011_0111).
 -define(FORMAT_INFO_MASK,  2#0101_0100_0001_0010).
 
-% Max data in bytes. Chapter 6.1.e.2
+% Max data in bytes: 6.1 e) 2), the byte mode of version 40-L
 -define(MAX_BYTES_PER_CODE, 2953).
 
 
@@ -482,8 +484,8 @@ encode(Requests, Options) when is_list(Requests) ->
     encode_parsed(Requests, parse_options(Options)).
 
 encode_parsed(Requests, Parsed) ->
-    Parts = make_parts(Requests, Parsed),         % 5.4, 9.5 the data of every symbol
-    [symbol(Part, Parsed) || Part <- Parts].      % 7.4-8.9 the picture of one symbol
+    Parts = make_parts(Requests, Parsed),         % 7.4, 8 the data of every symbol
+    [symbol(Part, Parsed) || Part <- Parts].      % 7.5-7.10 the picture of one symbol
 
 %% A plain blob as one request — or, in the formats that divide a message
 %% into data elements, as the elements a reader hands back, divided by the GS
@@ -591,7 +593,7 @@ aim_indicator_byte(Number) when is_integer(Number) ->
     Number.
 
 
-%% Structured append of 9.5: the message keeps one mode plan for all its
+%% Structured append of 8.1, 8.2 and 8.3: the message keeps one mode plan for all its
 %% parts, is cut into pieces a part can carry, and every part declares the
 %% same parity byte so that a reader can tell the parts of one message from
 %% the parts of two.
@@ -604,7 +606,7 @@ structured_parts(Requests, #{version := Version, ecc_level := Level} = Options)
                       Parts =/= undefined],
     case Tried of
         %% A set of one symbol is a set all the same: the caller asked for
-        %% one, and 9.5 says nothing against it — its field counts the
+        %% one, and 8.2 says nothing against it — its field counts the
         %% symbols of a set from one to sixteen, so a single part is a
         %% legal set and carries the header of one.
         [Parts|_] ->
@@ -727,8 +729,9 @@ more_chars(Mode, Free, Chars) ->
 
 %% The parity byte of the header of a set: the XOR of the byte values of the
 %% input data of the whole message, taken before that data was cut into the
-%% blocks of the set, with the mode indicators, the character count indicators,
-%% the terminator and the pad characters named as standing outside of the sum.
+%% 8.3 defines the byte as the XOR of the input data, taken before the data is
+%% cut into the blocks of the set, with the mode indicators, the character count
+%% indicators, the terminator and the pad characters named as standing outside.
 %% So it is the message as it was handed over, not the codewords of a symbol:
 %% the parts of one set may differ in version and in mode, and the byte has to
 %% name the one message they all carry.  A separator counts as the GS byte it
@@ -747,8 +750,8 @@ xor_bytes(Acc, <<>>) -> Acc;
 xor_bytes(Acc, <<Byte, Rest/binary>>) -> xor_bytes(Acc bxor Byte, Rest).
 
 
-%% 9.5: the mode 0011, the position of the part, one less than the number of
-%% the parts, and the parity byte.
+%% 8.2 and 8.3: the mode 0011, the position of the part, one less than the
+%% number of the parts, and the parity byte.
 -spec structured_header(0..15, 1..16, byte()) -> bitstring().
 structured_header(Position, Total, Parity) ->
     <<2#0011:4, Position:4, (Total - 1):4, Parity:8>>.
@@ -762,13 +765,13 @@ symbol(Part, Options) ->
     #{version := Version, ecc_level := EccLevel, max_bits := MaxBits,
       ecc_spec := EccSpec} = Part,
     #{quiet_zone_size := QuietZoneSize} = Options,
-    Bitstream = part_bits(Part),                          % 7.4.1-7.4.5
-    Padded = pad_to_capacity(Bitstream, MaxBits),         % 7.4.11
-    Blocks = generate_ecc_blocks(Padded, EccSpec),        % 7.6
-    Codewords = merge_blocks(Blocks),                     % 7.4.6
-    Matrix = place_modules(Version, Codewords),           % 8.4-8.7
-    {MaskType, Masked} = apply_best_mask(Matrix, Version), % 8.8
-    Bitmap = render(Masked, Version, EccLevel, MaskType, QuietZoneSize), % 8.9
+    Bitstream = part_bits(Part),                          % 7.4.1-7.4.9
+    Padded = pad_to_capacity(Bitstream, MaxBits),         % 7.4.10
+    Blocks = generate_ecc_blocks(Padded, EccSpec),        % 7.5.2
+    Codewords = merge_blocks(Blocks),                     % 7.6
+    Matrix = place_modules(Version, Codewords),           % 7.7
+    {MaskType, Masked} = apply_best_mask(Matrix, Version), % 7.8
+    Bitmap = render(Masked, Version, EccLevel, MaskType, QuietZoneSize), % 7.9, 7.10
     Size = dim(Version) + 2 * QuietZoneSize,
     {Size, Size, Bitmap}.
 
@@ -822,7 +825,7 @@ analyze_data(Requests, Options, EccLevel) ->
     end.
 
 
-%% 5.5: how the version and the recovery level are settled.  A pinned
+%% 7.1 and Table 1: how the version and the recovery level are settled.  A pinned
 %% version is never raised, an unpinned recovery level is pushed to the best
 %% one that still fits, and with nothing pinned the highest level `h' and the
 %% smallest fitting version are used.
@@ -869,7 +872,7 @@ fit_at_version(Requests, Version, EccLevel, Options) ->
 
 
 %% Data of an explicitly requested mode has to be in the mode's own character
-%% set (5.4.10-5.4.13).  A byte request takes any binary and may name the
+%% set (7.4.2-7.4.6).  A byte request takes any binary and may name the
 %% interpretation of its bytes, an `auto' request gets its mode from the
 %% optimizer, and the separator of a formatted message carries no data at
 %% all.  The check is idempotent: the items it returns may be checked again
@@ -918,7 +921,7 @@ first_out_of_mode(Mode, <<Char, Rest/binary>>, Position) ->
     end.
 
 
-%% The character sets of Table 1: the ten digits and the 45 characters of
+%% The character sets: the ten digits of 7.4.3 and the 45 characters of
 %% the alphanumeric mode.
 in_mode(numeric, Char) when Char >= $0, Char =< $9 -> true;
 in_mode(alphanumeric, Char) when Char >= $0, Char =< $9 -> true;
@@ -992,7 +995,7 @@ total_bits(Plan, Cci) ->
     Total.
 
 
-%% The character count indicator widths of the version group (7.4.1 Table 3)
+%% The character count indicator widths of the version group of 7.4.1, Table 3
 %% as a mode -> bits map, so that the mode of a segment is the only thing the
 %% rest of the code has to look at.
 cci_map({_Start, _Finish, Digit, AlphaNum, Byte, _Kanji}) ->
@@ -1131,7 +1134,7 @@ count_of_rank({N1, N2, N3}, Rank) ->
 
 
 %% ---------------------------------------------------------------------------
-%% The data bit stream (5.4.9-5.4.13, 8.4.9)
+%% The data bit stream (7.4.1-7.4.9)
 %% ---------------------------------------------------------------------------
 
 %% The segments of the plan as the bits they take: every segment as the mode
@@ -1153,7 +1156,7 @@ items_to_bits(Plan, Version) ->
                 end, {<<>>, ?ECI_DEFAULT}, Plan)).
 
 %% The stream of the segments, closed with a terminator of up to four zero
-%% bits (8.4.9).  The stream starts at the default interpretation; a plan
+%% bits (7.4.9).  The stream starts at the default interpretation; a plan
 %% whose head carries an ECI header of its own is judged from that header on.
 -spec plan_to_bits([segment()], version(), pos_integer()) -> bitstring().
 plan_to_bits(Plan, Version, MaxBits) ->
@@ -1213,7 +1216,7 @@ fold_back([], Acc) ->
 %% The ECI header a segment switches the interpretation to, or nothing when
 %% the segment needs no switch: byte mode under an interpretation other than
 %% the one in effect.  The other modes carry character sets of their own
-%% (Table 1) and are read the same under every interpretation.
+%% (Table 5) and are read the same under every interpretation.
 -spec eci_switch(mode(), eci(), eci()) -> bitstring().
 eci_switch(byte, Eci, Eci) -> <<>>;
 eci_switch(byte, Eci, _Current) -> eci_header(Eci);
@@ -1278,7 +1281,7 @@ alphanumeric_bits(<<>>, Acc) ->
     Acc.
 
 
-%% The values of Table 2.
+%% The values of Table 5, the alphanumeric mode of 7.4.4.
 alphanumeric_value(Char) when Char >= $0, Char =< $9 -> Char - $0;
 alphanumeric_value(Char) when Char >= $A, Char =< $Z -> Char - $A + 10;
 alphanumeric_value($ ) -> 36;
@@ -1561,7 +1564,7 @@ format_info_bits(EccLevel, MaskType) ->
     Value = InfoWithEcc bxor ?FORMAT_INFO_MASK,
     <<Value:15>>.
 
-%% Table 12. Error correction level indicators
+%% The level indicators of Table 12, 7.9.1.
 ecc(l) -> 2#01;
 ecc(m) -> 2#00;
 ecc(q) -> 2#11;
@@ -1749,7 +1752,7 @@ score_candidate(C) ->
     %?TTY({score, Total, [Rule1, Rule2, Rule3, Rule4]}),
     Total.
 
-%% Section 8.2.2
+%% The penalty rules of 7.8.3.1, Table 11.
 apply_penalty_rule_1(Candidate) ->
     ScoreRows = rule1(Candidate, 0),
     ScoreCols = rule1(rows_to_columns(Candidate), 0),

@@ -216,7 +216,7 @@ What this coder does, and does not do
 
 - A set of one symbol is still a set.  With `structured => true` you always
   get the set header, even when the text fits into one symbol: the field of
-  9.5 counts the symbols of a set from one, so a single symbol of a set is a
+  8.2 counts the symbols of a set from one, so a single symbol of a set is a
   legal code, and it is not quietly turned into a plain symbol.  The header
   costs 20 bits of the data of that symbol, so ask for a set only when you
   mean one; without the setting the same text gives a plain symbol.

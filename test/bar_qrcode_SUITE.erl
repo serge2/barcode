@@ -66,7 +66,7 @@
          {1273, h, 40}]).
 
 %% {Mode, EccLevel, LastFitting, FirstOverflow}: the capacities of
-%% ISO/IEC 18004 Table 7 at the version boundaries.
+%% ISO/IEC 18004 Table 7, the capacities of 7.4.10.
 -define(MODE_CAPACITY_BOUNDARIES,
         [{numeric, l, 41, 42}, {numeric, m, 34, 35},
          {numeric, q, 27, 28}, {numeric, h, 17, 18},
@@ -158,7 +158,7 @@ end_per_testcase(_Case, _Config) ->
 %%% Test cases
 %%%===================================================================
 %%%===================================================================
-%%% Structured append (9.5)
+%%% Structured append (8.1, 8.2, 8.3)
 %%%===================================================================
 
 %% A message too big for one symbol becomes a set: more than one symbol, all
@@ -177,7 +177,7 @@ structured_set_is_split(_Config) ->
                      || Part <- Parts]),
     ?assertEqual(Data, Reassembled).
 
-%% The header of a part (9.5): the mode 0011, the position of the part, one
+%% The header of a part (8.1, 8.2): the mode 0011, the position of the part, one
 %% less than the number of the parts, and the parity byte.
 structured_header_of_a_part(_Config) ->
     Data = binary:copy(<<"0123456789">>, 40),
@@ -223,7 +223,7 @@ structured_errors(_Config) ->
                                        #{structured => true, version => 4})).
 
 %% A message that fits into one symbol is a set of one when the caller asked
-%% for a set: the field of 9.5 counts the symbols of a set from one, so a
+%% for a set: the field of 8.2 counts the symbols of a set from one, so a
 %% single part is a legal set and says so with its header — position 0 of a
 %% set of one — instead of quietly becoming a plain symbol.
 structured_single_is_a_set(_Config) ->
@@ -347,7 +347,7 @@ gs1_separator_becomes_data(_Config) ->
 
 %% While a format is on, a percent in the data of an alphanumeric segment is
 %% read as a separator, so the coder doubles it (7.4.8.2); without a format a
-%% percent is an ordinary character of Table 1.
+%% percent is an ordinary character of Table 5.
 gs1_percent_escaping(_Config) ->
     [Part] = bar_qrcode:make_parts([{alphanumeric, <<"A%B">>}], parse(#{format => gs1})),
     ?assertEqual([{alphanumeric, 3, <<"A%%B">>}], maps:get(plan, Part)),
@@ -355,7 +355,7 @@ gs1_percent_escaping(_Config) ->
     ?assertEqual([{alphanumeric, 3, <<"A%B">>}], maps:get(plan, Plain)).
 
 %% A message with separators that does not fit into one symbol is cut into a
-%% set (9.5): the separators have become data, so they survive the cut like
+%% set (8.1): the separators have become data, so they survive the cut like
 %% any other data, and read as one stream the parts are the message again.
 gs1_split_keeps_separators(_Config) ->
     Field = <<"0102030405060708091011121314151617181920">>,
@@ -374,7 +374,7 @@ gs1_split_keeps_separators(_Config) ->
                     || Part <- Parts]))).
 
 %% The parity byte of a set counts every separator as the GS byte it stands
-%% for (9.5, and 7.4.8.2 for the byte itself): four copies of one field XOR
+%% for (8.3, and 7.4.8.2 for the byte itself): four copies of one field XOR
 %% to nothing, and three separators leave the GS byte alone.
 gs1_parity_counts_separators(_Config) ->
     Field = <<"0102030405060708091011121314151617181920">>,
@@ -687,7 +687,8 @@ mode_capacity(_Config) ->
       [{Mode, Level, Fits, 1} || {Mode, Level, Fits, _} <- ?MODE_CAPACITY_BOUNDARIES] ++
       [{Mode, Level, Overflow, 2} || {Mode, Level, _, Overflow} <- ?MODE_CAPACITY_BOUNDARIES]).
 
-%% Table 3: the character count indicator grows at versions 10 and 27.  The
+%% Table 3 of 7.4.1: the character count indicator grows at versions 10 and
+%% 27.  The
 %% boundaries below only hold with the right width, a wider field would push
 %% the payload into the next version, a narrower one would let it into the
 %% previous one.
@@ -709,7 +710,7 @@ cci_widths(_Config) ->
        {alphanumeric, 2132, 27}, {alphanumeric, 2133, 28}]).
 
 %% A sign that does not belong to the requested mode must be reported, not
-%% silently re-encoded in another mode (Table 2 of the standard).
+%% silently re-encoded in another mode (the character sets of 7.4.3, 7.4.4).
 segment_errors(_Config) ->
     ?assertEqual({invalid_data_for_mode, numeric, 2},
                  reason(fun() -> encode_segments([{numeric, <<"12a4">>}],
@@ -755,8 +756,8 @@ data_codewords(_Config) ->
 %%% Helpers
 %%%===================================================================
 
-%% A payload of N signs of Mode: the digits for numeric, the Table 2 signs
-%% for the alphanumeric mode.
+%% A payload of N signs of Mode: the digits of 7.4.3 for numeric, a Table 5
+%% sign for the alphanumeric mode.
 sign_of(numeric) -> $1;
 sign_of(alphanumeric) -> $A.
 
