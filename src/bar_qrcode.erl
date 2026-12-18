@@ -27,8 +27,7 @@
          parse_options/1,
          plan_to_bits/3,
          pad_to_capacity/2,
-         generate_mask/2,
-         generate_masks/2
+         mask_and_overlay/6
         ]).
 
 
@@ -794,13 +793,45 @@ place_modules(Version, Codewords) ->
 
 %% All eight masks are applied to the matrix, the static patterns are added
 %% to every candidate and the candidate with the lowest penalty is chosen.
+%% The mask and the patterns are laid down in one pass: the mask bit of a
+%% data cell is computed where the cell is copied, so neither the grid of
+%% the mask nor a masked copy of the matrix is ever built.
 -spec apply_best_mask(matrix(), version()) -> {0..7, matrix()}.
 apply_best_mask(Matrix, Version) ->
     Dim = dim(Version),
     AlignmentCoords = alignment_patterns(Version),
-    Candidates = [overlay_static(Dim, AlignmentCoords, M)
-                  || M <- generate_masks(Dim, Matrix)],
+    F = finder_bits(),
+    T = timing_bits(Dim, AlignmentCoords),
+    A = alignment_bits(AlignmentCoords),
+    Candidates = [element(4, mask_and_overlay(MaskType, Matrix, F, T, A, 0))
+                  || MaskType <- lists:seq(0, 7)],
     choose_matrix(Candidates).
+
+
+% One candidate: the rows run numbered, the columns are counted inside
+% overlay_row, the three bitstreams feed the markers they own.
+-spec mask_and_overlay(0..7, matrix(), bitstring(), bitstring(), bitstring(),
+                       non_neg_integer()) ->
+    {bitstring(), bitstring(), bitstring(), matrix()}.
+mask_and_overlay(_MaskType, [], F, T, A, _Row) ->
+    {F, T, A, []};
+mask_and_overlay(MaskType, [H|L], F, T, A, Row) ->
+    {F0, T0, A0, Cells} = overlay_row(MaskType, Row, 0, H, F, T, A, []),
+    {F1, T1, A1, Grid} = mask_and_overlay(MaskType, L, F0, T0, A0, Row + 1),
+    {F1, T1, A1, [Cells|Grid]}.
+
+overlay_row(_MaskType, _Row, _Col, [], F, T, A, Acc) ->
+    {F, T, A, lists:reverse(Acc)};
+overlay_row(MaskType, Row, Col, [H|L], F, T, A, Acc) when is_integer(H) ->
+    overlay_row(MaskType, Row, Col + 1, L, F, T, A, [H bxor mask(MaskType, Row, Col)|Acc]);
+overlay_row(MaskType, Row, Col, [H|L], F, T, A, Acc) ->
+    {H0, F0, T0, A0} = pattern_bit(H, F, T, A),
+    overlay_row(MaskType, Row, Col + 1, L, F0, T0, A0, [H0|Acc]).
+
+pattern_bit(f, <<B:1, F/bits>>, T, A) -> {B, F, T, A};
+pattern_bit(t, F, <<B:1, T/bits>>, A) -> {B, F, T, A};
+pattern_bit(a, F, T, <<B:1, A/bits>>) -> {B, F, T, A};
+pattern_bit(H, F, T, A) -> {H, F, T, A}.
 
 
 %% Format and version information are placed, the quiet zone is added and the
@@ -1455,40 +1486,6 @@ embed_data_reversed(A, B, Codewords) ->
 
 
 
-%% Generates all eight masked versions of the bit matrix
--spec generate_masks(pos_integer(), matrix()) -> [matrix()].
-generate_masks(Dim, Matrix) ->
-    Masks = [generate_mask(Dim, MaskType) || MaskType <- lists:seq(0, 7)],
-    [apply_mask(Matrix, Mask, []) || Mask <- Masks].
-
-%% Mask coordinates follow the ISO/IEC 18004 convention: Row (i) is the
-%% outer loop, Col (j) runs along the row.
--spec generate_mask(pos_integer(), 0..7) -> [[0 | 1]].
-generate_mask(Max, MaskType) ->
-    Indices = lists:seq(0, Max - 1),
-    [generate_mask(Indices, Row, MaskType) || Row <- Indices].
-
-generate_mask(ColIndices, Row, MaskType) ->
-    [mask(MaskType, Row, Col) || Col <- ColIndices].
-
-
--spec apply_mask(matrix(), [[0 | 1]], [matrix()]) -> matrix().
-apply_mask([H|T], [H0|T0], Acc) ->
-    Row = apply_mask0(H, H0, []),
-    apply_mask(T, T0, [Row|Acc]);
-apply_mask([], [], Acc) ->
-    lists:reverse(Acc).
-
-apply_mask0([H|T], [H0|T0], Acc) when is_integer(H) ->
-    apply_mask0(T, T0, [H bxor H0|Acc]);
-apply_mask0([H|T], [_|T0], Acc) ->
-    apply_mask0(T, T0, [H|Acc]);
-apply_mask0([], [], Acc) ->
-    lists:reverse(Acc).
-
-
-
-
 %% Internal
 
 %
@@ -1593,32 +1590,6 @@ isnt_finder_region(D, X, Y) ->
     orelse (X =:= D - 6 andalso Y =:= 7)
     ).
 
-
-%%
-overlay_static(Dim, AC, Matrix) ->
-    F = finder_bits(),
-    T = timing_bits(Dim, AC),
-    A = alignment_bits(AC),
-    overlay_static(Matrix, F, T, A, []).
-
-
-%
-overlay_static([H|L], F, T, A, Acc) ->
-    {F0, T0, A0, Row} = overlay0(H, F, T, A, []),
-    overlay_static(L, F0, T0, A0, [Row|Acc]);
-overlay_static([], <<>>, <<>>, <<>>, Acc) ->
-    lists:reverse(Acc).
-%
-overlay0([f|L], <<F0:1, F/bits>>, T, A, Acc) ->
-    overlay0(L, F, T, A, [F0|Acc]);
-overlay0([t|L], F, <<T0:1, T/bits>>, A, Acc) ->
-    overlay0(L, F, T, A, [T0|Acc]);
-overlay0([a|L], F, T, <<A0:1, A/bits>>, Acc) ->
-    overlay0(L, F, T, A, [A0|Acc]);
-overlay0([H|L], F, T, A, Acc) ->
-    overlay0(L, F, T, A, [H|Acc]);
-overlay0([], F, T, A, Acc) ->
-    {F, T, A, lists:reverse(Acc)}.
 
 %%
 finder_bits() ->

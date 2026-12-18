@@ -21,7 +21,6 @@
          invalid_options/1,
          quiet_zone_is_blank/1,
          finder_patterns/1,
-         mask_patterns/1,
          mask_application/1,
          rs_reference_vectors/1,
          png_output/1,
@@ -97,7 +96,6 @@ all() ->
      invalid_options,
      quiet_zone_is_blank,
      finder_patterns,
-     mask_patterns,
      mask_application,
      rs_reference_vectors,
      png_output,
@@ -615,29 +613,16 @@ finder_patterns(_Config) ->
 
 %% Golden vectors of the eight mask patterns (see qrcode_mask_reference.hrl):
 %% nothing here recomputes the standard, the grids are simply compared with
-%% what bar_qrcode produces.
-mask_patterns(_Config) ->
-    lists:foreach(
-      fun({MaskType, Rows}) ->
-              Grid = bar_qrcode:generate_mask(?MASK_DIM, MaskType),
-              ?assertEqual(?MASK_DIM, length(Grid),
-                           [{comment, io_lib:format("mask ~p must be ~p rows",
-                                                    [MaskType, ?MASK_DIM])}]),
-              ?assertEqual([vector_row(R) || R <- Rows], Grid,
-                           [{comment, io_lib:format("grid of mask ~p", [MaskType])}])
-      end, ?QRCODE_MASK_VECTORS).
-
-%% generate_masks/2 returns the candidates in the order of their numbers, and
-%% candidate N is the original matrix with mask N applied: on an all-light
-%% matrix the candidate is exactly the pattern of mask N.
+%% what bar_qrcode produces.  The check goes through mask_and_overlay/6, the
+%% only place where the mask formulas live: on an all-light matrix with no
+%% patterns to overlay its candidate of mask N is exactly the grid of mask N.
 mask_application(_Config) ->
     Light = [[0 || _Col <- lists:seq(0, ?MASK_DIM - 1)]
              || _Row <- lists:seq(0, ?MASK_DIM - 1)],
-    Candidates = bar_qrcode:generate_masks(?MASK_DIM, Light),
-    ?assertEqual(8, length(Candidates)),
     lists:foreach(
       fun({MaskType, Rows}) ->
-              ?assertEqual([vector_row(R) || R <- Rows], lists:nth(MaskType + 1, Candidates),
+              {_, _, _, Candidate} = bar_qrcode:mask_and_overlay(MaskType, Light, <<>>, <<>>, <<>>, 0),
+              ?assertEqual([vector_row(R) || R <- Rows], Candidate,
                            [{comment, io_lib:format("candidate number of mask ~p", [MaskType])}])
       end, ?QRCODE_MASK_VECTORS).
 
