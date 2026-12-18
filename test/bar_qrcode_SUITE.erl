@@ -22,6 +22,7 @@
          quiet_zone_is_blank/1,
          finder_patterns/1,
          mask_application/1,
+         penalty_rule3/1,
          rs_reference_vectors/1,
          png_output/1,
          structured_set_is_split/1,
@@ -97,6 +98,7 @@ all() ->
      quiet_zone_is_blank,
      finder_patterns,
      mask_application,
+     penalty_rule3,
      rs_reference_vectors,
      png_output,
      structured_set_is_split,
@@ -345,7 +347,8 @@ gs1_separator_becomes_data(_Config) ->
 
 %% While a format is on, a percent in the data of an alphanumeric segment is
 %% read as a separator, so the coder doubles it (7.4.8.2); without a format a
-%% percent is an ordinary character of Table 5.
+%% percent is an ordinary character of Table 5.  A byte segment is not
+%% affected: its separator is the GS byte, a percent stays a data byte.
 gs1_percent_escaping(_Config) ->
     [Part] = bar_qrcode:make_parts([{alphanumeric, <<"A%B">>}], parse(#{format => gs1})),
     ?assertEqual([{alphanumeric, 3, <<"A%%B">>}], maps:get(plan, Part)),
@@ -630,6 +633,34 @@ mask_application(_Config) ->
               ?assertEqual([vector_row(R) || R <- Rows], Candidate,
                            [{comment, io_lib:format("candidate number of mask ~p", [MaskType])}])
       end, ?QRCODE_MASK_VECTORS).
+
+%% Rule 3 counts the finder pattern 1:1:3:1:1 only when four light modules
+%% or the end of the line stand to one of its sides (Table 11).
+penalty_rule3(_Config) ->
+    P40 = 40,
+    %% The plain pattern with four light modules before it.
+    ?assertEqual(P40, bar_qrcode:rule3_runs(
+                         [{0, 4}, {1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1}], 0)),
+    %% The same pattern touching dark on both sides does not count.
+    ?assertEqual(0, bar_qrcode:rule3_runs(
+                      [{1, 1}, {0, 1}, {1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1}, {0, 1}, {1, 1}], 0)),
+    %% The end of the line is the quiet zone of the symbol: a pattern at
+    %% either edge counts.
+    ?assertEqual(P40, bar_qrcode:rule3_runs(
+                         [{1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1}, {0, 1}, {1, 1}], 0)),
+    ?assertEqual(P40, bar_qrcode:rule3_runs(
+                         [{1, 1}, {0, 1}, {1, 1}, {0, 1}, {1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1}], 0)),
+    %% A longer bar of its own colour right at a side spoils that side, the
+    %% other side may still carry the pattern.
+    ?assertEqual(P40, bar_qrcode:rule3_runs(
+                         [{1, 3}, {0, 1}, {1, 3}, {0, 1}, {1, 1}, {0, 4}], 0)),
+    %% The ratio scales: 2:2:6:2:2 with four light behind it.
+    ?assertEqual(P40, bar_qrcode:rule3_runs(
+                         [{0, 4}, {1, 2}, {0, 2}, {1, 6}, {0, 2}, {1, 2}], 0)),
+    %% Two patterns in one line count twice.
+    ?assertEqual(2 * P40, bar_qrcode:rule3_runs(
+                             [{1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1},
+                              {0, 4}, {1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1}], 0)).
 
 %% One row of a golden vector unpacked into module values, leftmost bit first.
 vector_row(Row) ->

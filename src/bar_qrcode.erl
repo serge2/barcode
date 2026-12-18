@@ -27,7 +27,8 @@
          parse_options/1,
          plan_to_bits/3,
          pad_to_capacity/2,
-         mask_and_overlay/6
+         mask_and_overlay/6,
+         rule3_runs/2
         ]).
 
 
@@ -1742,6 +1743,10 @@ scan_rows([Row|T], Rule1, Rule3, Dark, All) ->
     scan_rows(T, Rule1 + rule1_runs(Runs, 0), rule3_runs(Runs, Rule3),
               Dark + dark_runs(Runs, 0), All + length(Row));
 scan_rows([], Rule1, Rule3, Dark, All) ->
+    % Rule 4 in whole 5% steps of the dark share.  A share of exactly
+    % 45 or 55% pays one step; that border is unreachable in a real
+    % symbol anyway, since dim is odd and dim * dim is never a
+    % multiple of 20.
     {Rule1, Rule3, ?PENALTY_RULE_4 * (trunc(abs(Dark * 100 / All - 50)) div 5)}.
 
 % A row cut into runs of alike modules: {Color, Length}.  A module is dark
@@ -1780,14 +1785,37 @@ rule1_runs([], Acc) ->
 % and a dark run long enough for the last bar.  Only the last run of the
 % five may be longer than the pattern asks for, and the first one may be
 % entered in the middle — the pattern may sit inside a longer run of its
-% own colour.
-rule3_runs(Runs = [{1, R}, {0, S}, {1, T3}, {0, S}, {1, L}|_], Acc)
-  when S =< R, T3 =:= 3 * S, L >= S ->
-    rule3_runs(tl(Runs), Acc + ?PENALTY_RULE_3);
-rule3_runs([_|T], Acc) ->
-    rule3_runs(T, Acc);
-rule3_runs([], Acc) ->
-    Acc.
+% own colour.  The pattern counts only when it is preceded or followed by
+% four light modules or the end of the line, which is the quiet zone of the
+% symbol: the light run next to the side of the pattern, and that side must
+% be a whole bar of S modules, since a longer run of its colour stands
+% right there.
+-spec rule3_runs([{0 | 1, pos_integer()}], non_neg_integer()) -> non_neg_integer().
+rule3_runs(Runs, Acc) ->
+    rule3_runs(none, Runs, Acc).
+
+rule3_runs(_Prev, [], Acc) ->
+    Acc;
+rule3_runs(Prev, [Cur|T] = Runs, Acc) ->
+    Acc1 = case finder3(Prev, Runs) of
+               true -> Acc + ?PENALTY_RULE_3;
+               false -> Acc
+           end,
+    rule3_runs(Cur, T, Acc1).
+
+finder3(Prev, [{1, D1}, {0, S}, {1, T3}, {0, S}, {1, D3}|After])
+  when T3 =:= 3 * S, D1 >= S, D3 >= S ->
+    quiet_before(Prev, D1, S) orelse quiet_after(After, D3, S);
+finder3(_, _) ->
+    false.
+
+quiet_before(none, D, D) -> true;
+quiet_before({0, P}, D, S) when D =:= S, P >= 4 -> true;
+quiet_before(_, _, _) -> false.
+
+quiet_after([], D, D) -> true;
+quiet_after([{0, N}|_], D, S) when D =:= S, N >= 4 -> true;
+quiet_after(_, _, _) -> false.
 
 dark_runs([{1, Len}|T], Acc) ->
     dark_runs(T, Acc + Len);
