@@ -984,6 +984,10 @@
 
 -define(CHARSET_TEXT,
         [% ALPHA, LOWER, MIXED, PUNCTUATION
+         % The 30 base values of the Text Compaction submodes, table 5 of
+         % GOST R ISO/IEC 15438-2018 (ISO/IEC 15438:2015).  Note that value
+         % 11 is CR in both the MIXED and the PUNCTUATION submode, and that
+         % value 15 is LF in the PUNCTUATION submode.
          { $A,  $a,  $0,  $;,  0},
          { $B,  $b,  $1,  $<,  1},
          { $C,  $c,  $2,  $>,  2},
@@ -995,11 +999,11 @@
          { $I,  $i,  $8,  $`,  8},
          { $J,  $j,  $9,  $~,  9},
          { $K,  $k,  $&,  $!, 10},
-         { $L,  $l, $\n, $\n, 11},
+         { $L,  $l, $\r, $\r, 11},
          { $M,  $m, $\t, $\t, 12},
          { $N,  $n,  $,,  $,, 13},
          { $O,  $o,  $:,  $:, 14},
-         { $P,  $p,  $#, $\r, 15},
+         { $P,  $p,  $#, $\n, 15},
          { $Q,  $q,  $-,  $-, 16},
          { $R,  $r,  $.,  $., 17},
          { $S,  $s,  $$,  $$, 18},
@@ -1058,13 +1062,32 @@
 -define(LATCH_MIXED_TO_PUNCT, 25).
 -define(LATCH_PUNCT_TO_ALPHA, 29).
 
+% Sub-mode shifts and the padding value of the text mode, table 5 and 5.4.2.4.
+% The padding value 29 is a shift to Punctuation in the Alpha, Lower and Mixed
+% submodes and a latch back to Alpha in the Punctuation submode; both readings
+% are what 5.4.2.4 requires before a mode latch or before 913.
 -define(SHIFT_TO_PUNCT, 29).
 -define(SHIFT_LOWER_TO_ALPHA, 27).
 -define(TEXT_PAD, 29).
 
+% The padding codeword, 5.9.2: value 900, the text mode latch.
 -define(CODEWORD_PAD, ?TEXT_MODE_FIX).
 
- -define(ROW_HEIGHT, 5).
+% Symbol size limits, 4.5 and 5.2.1: 3..90 rows, 1..30 columns, at most 928
+% codewords in the symbol and at most 925 data codewords, the symbol length
+% descriptor and the padding codewords included.
+-define(MIN_ROWS, 3).
+-define(MAX_ROWS, 90).
+-define(MAX_COLS, 30).
+-define(MAX_CODEWORDS, 928).
+-define(MAX_DATA_CODEWORDS, 925).
+
+% Row height Y = 5X satisfies 5.8.2 (Y >= 3X).
+-define(ROW_HEIGHT, 5).
+
+% Quiet zone, 5.8.3: at least 2X on every side; 10 modules are used on all
+% four sides.
+-define(QUIET_ZONE, 10).
 
 -define(DEFAULT_OPTS,
         #{
@@ -1079,13 +1102,20 @@ encode(Text, _Options) ->
     Chars = binary_to_list(Text),
     Codewords = chars_to_codewords(?MODE_TEXT, ?SUBMODE_ALPHA, Chars, []),
     RawSize = length(Codewords),
-    RawSize =< 925 orelse error(incorrect_text),
+    % 5.6: the data codewords subsequence is the symbol length descriptor,
+    % the data codewords and the padding codewords.  4.5 allows at most 925
+    % data codewords, so even the descriptor alone must leave room for them.
+    RawSize + 1 =< ?MAX_DATA_CODEWORDS orelse error(incorrect_text),
     Size = RawSize + 1,
     EccLevel = choose_ecc_level(Size),
     EccSize = ecc_size(EccLevel),
-    {ColsNum, RowsNum, PadsNum} = choose_matrix_size(Size + EccSize),
+    {ColsNum, RowsNum, PadsNum} = choose_matrix_size(Size + EccSize, EccSize),
     Pads = lists:duplicate(PadsNum, ?CODEWORD_PAD),
-    DataAndPad = [Size | Codewords] ++ Pads,
+    % 5.2.3 a) and 5.6: the symbol length descriptor carries the total number
+    % of data codewords, the padding codewords included, so it can only be
+    % filled in once the matrix and the number of pads are known.
+    SymbolLength = Size + PadsNum,
+    DataAndPad = [SymbolLength | Codewords] ++ Pads,
     EccCodewords = calc_ecc(DataAndPad, EccLevel),
     FullCodewords = DataAndPad ++ EccCodewords,
     BitmapList = encode_codewords(ColsNum, RowsNum, EccLevel, FullCodewords),
@@ -1293,11 +1323,18 @@ encode_codewords(Cols, Rows, EccLevel, Codewords) ->
                                RowWithMeta = add_row_indicators(ClusterNum, RowNum, Row, Cols, Rows, EccLevel),
                                RowSchemas = [translate(ClusterNum, R) || R <- RowWithMeta],
                                RowBits = encode_row(RowSchemas),
-                               QuietZone = <<0:10>>,
+                               % 5.8.3: quiet zone at the left and at the
+                               % right hand of the row
+                               QuietZone = <<0:?QUIET_ZONE>>,
                                FullRowBits = <<QuietZone/bits, StartBits/bits, RowBits/bits, StopBits/bits, QuietZone/bits>>,
                                {lists:duplicate(?ROW_HEIGHT, FullRowBits), RowNum + 1}
                        end, 1, RowsList),
-    lists:flatten(Bitmaps).
+    Bitmap = lists:flatten(Bitmaps),
+    % 5.8.3: the symbol needs a quiet zone above and below it as well; the
+    % same width as on the sides of the rows is used.
+    EmptyRow = <<0:(bit_size(hd(Bitmap)))>>,
+    QuietRows = lists:duplicate(?QUIET_ZONE, EmptyRow),
+    QuietRows ++ Bitmap ++ QuietRows.
 
 split_rows(_RowSize, []) -> [];
 split_rows(RowSize, List) ->
@@ -1385,11 +1422,21 @@ choose_ecc_level(Size) ->
 
 
 % TODO: optimizaton
-choose_matrix_size(MinSize) ->
+% 4.5 / 5.2.1: the matrix holds 3..90 rows of 1..30 columns and the whole
+% symbol holds at most 928 codewords.  MinSize is the number of data codewords
+% (the symbol length descriptor included) plus the error correction codewords;
+% the padding codewords fill the rest of the matrix, and they must not push the
+% number of data codewords above 925 (5.6).
+choose_matrix_size(MinSize, EccSize) ->
+    MaxSize = min(?MAX_CODEWORDS, ?MAX_DATA_CODEWORDS + EccSize),
     Variants = [{X + Y, X, Y, X * Y - MinSize} ||
-                X <- lists:seq(1, 30), Y <- lists:seq(3, 90), X * Y >= MinSize],
-    {_, Cols, Rows, Pads} = hd(lists:sort(Variants)),
-    {Cols, Rows, Pads}.
+                X <- lists:seq(1, ?MAX_COLS),
+                Y <- lists:seq(?MIN_ROWS, ?MAX_ROWS),
+                X * Y >= MinSize, X * Y =< MaxSize],
+    case lists:sort(Variants) of
+        [] -> error(incorrect_text);
+        [{_, Cols, Rows, Pads} | _] -> {Cols, Rows, Pads}
+    end.
 
 
 -spec translate(ClusterNum :: 0..2, Value :: non_neg_integer()) -> Schema :: non_neg_integer().

@@ -83,5 +83,8 @@ incorrect_text(_Config) ->
 %%%===================================================================
 
 %% {Text, Width, Height}.
+%% "Hello" takes 3 columns: 10 quiet + 17 start + (3 + 2) * 17 + 18 stop +
+%% 10 quiet = 140 modules wide.  Its 4 rows of 5 modules stand between two
+%% quiet zones of 10 modules each (5.8.3), which makes 4 * 5 + 2 * 10 = 40.
 accepted() ->
-    [{<<"Hello">>, 140, 20}].
+    [{<<"Hello">>, 140, 40}].
