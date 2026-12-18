@@ -1744,47 +1744,83 @@ select_candidate([], _, Mask, _Score, C) ->
     {Mask, C}.
 
 score_candidate(C) ->
-    Rule1 = apply_penalty_rule_1(C),
+    {Rule1Rows, Rule3Rows, Rule4} = scan_rows(C),
+    {Rule1Cols, Rule3Cols, _} = scan_rows(rows_to_columns(C)),
     Rule2 = apply_penalty_rule_2(C),
-    Rule3 = apply_penalty_rule_3(C),
-    Rule4 = apply_penalty_rule_4(C),
-    Total = Rule1 + Rule2 + Rule3 + Rule4,
-    %?TTY({score, Total, [Rule1, Rule2, Rule3, Rule4]}),
+    Total = Rule1Rows + Rule1Cols + Rule2 + Rule3Rows + Rule3Cols + Rule4,
+    %?TTY({score, Total, [Rule1, Rule2, Rule3, Rule3, Rule4]}),
     Total.
 
-%% The penalty rules of 7.8.3.1, Table 11.
-apply_penalty_rule_1(Candidate) ->
-    ScoreRows = rule1(Candidate, 0),
-    ScoreCols = rule1(rows_to_columns(Candidate), 0),
-    ScoreRows + ScoreCols.
-%
-rule1([Row|T], Score) ->
-    Score0 = rule1_row(Row, Score),
-    rule1(T, Score0);
-rule1([], Score) ->
-    Score.
-%
-rule1_row(L = [H|_], Score) ->
-    F = fun
-           (1) when H =:= 1 ->
-               true;
-           (1) ->
-               false;
-           (_) when H =:= 0 orelse is_integer(H) =:= false ->
-               true;
-           (_) ->
-               false
-        end,
-    {H0,T0} = lists:splitwith(F, L),
-    case length(H0) of
-        Repeats when Repeats >= 5 ->
-            Penalty = ?PENALTY_RULE_1 + Repeats - 5,
-            rule1_row(T0, Score + Penalty);
-        _ ->
-            rule1_row(T0, Score)
-    end;
-rule1_row([], Score) ->
-    Score.
+%% The penalty rules of 7.8.3.1, Table 11.  Rules 1, 3 and 4 walk the rows
+%% of the matrix once, and rules 1 and 3 walk the columns — the transposed
+%% matrix is built once for the sake of both.  Rule 2 counts the squares of
+%% 2 x 2 modules and is blind to the turn: the same squares make up the rows
+%% and the columns, so it takes the matrix by rows only.
+
+%% One walk over the rows of a matrix: the penalties of rules 1 and 3 and
+%% the balance of the dark modules that rule 4 needs.  A row is cut into
+%% runs of alike modules; the runs are what all three rules look at, so
+%% the row is seen once and no cell is revisited.
+scan_rows(Rows) ->
+    scan_rows(Rows, 0, 0, 0, 0).
+scan_rows([Row|T], Rule1, Rule3, Dark, All) ->
+    Runs = runs(Row, []),
+    scan_rows(T, Rule1 + rule1_runs(Runs, 0), rule3_runs(Runs, Rule3),
+              Dark + dark_runs(Runs, 0), All + length(Row));
+scan_rows([], Rule1, Rule3, Dark, All) ->
+    {Rule1, Rule3, ?PENALTY_RULE_4 * (trunc(abs(Dark * 100 / All - 50)) div 5)}.
+
+% A row cut into runs of alike modules: {Color, Length}.  A module is dark
+% or light by the same test as everywhere else in the rules: 1 is dark, and
+% everything else — a zero or a marker of a pattern not yet overlaid — is
+% light, so a run does not break where a marker begins.
+runs([], Acc) ->
+    lists:reverse(Acc);
+runs([1|T], Acc) ->
+    {Len, T0} = run_dark(T, 1),
+    runs(T0, [{1, Len}|Acc]);
+runs([_|T], Acc) ->
+    {Len, T0} = run_light(T, 1),
+    runs(T0, [{0, Len}|Acc]).
+
+run_dark([1|T], N) ->
+    run_dark(T, N + 1);
+run_dark(T, N) ->
+    {N, T}.
+
+run_light([H|T], N) when H =/= 1 ->
+    run_light(T, N + 1);
+run_light(T, N) ->
+    {N, T}.
+
+% Rule 1: every run of five modules and longer costs its length.
+rule1_runs([{_, Len}|T], Acc) when Len >= 5 ->
+    rule1_runs(T, Acc + ?PENALTY_RULE_1 + Len - 5);
+rule1_runs([_|T], Acc) ->
+    rule1_runs(T, Acc);
+rule1_runs([], Acc) ->
+    Acc.
+
+% Rule 3: the finder pattern 1:1:3:1:1 of Table 11 read over the runs: a
+% dark run that can supply the first bar, then runs of S, 3S and S modules,
+% and a dark run long enough for the last bar.  Only the last run of the
+% five may be longer than the pattern asks for, and the first one may be
+% entered in the middle — the pattern may sit inside a longer run of its
+% own colour.
+rule3_runs(Runs = [{1, R}, {0, S}, {1, T3}, {0, S}, {1, L}|_], Acc)
+  when S =< R, T3 =:= 3 * S, L >= S ->
+    rule3_runs(tl(Runs), Acc + ?PENALTY_RULE_3);
+rule3_runs([_|T], Acc) ->
+    rule3_runs(T, Acc);
+rule3_runs([], Acc) ->
+    Acc.
+
+dark_runs([{1, Len}|T], Acc) ->
+    dark_runs(T, Acc + Len);
+dark_runs([_|T], Acc) ->
+    dark_runs(T, Acc);
+dark_runs([], Acc) ->
+    Acc.
 
 %%
 apply_penalty_rule_2(Candidate) ->
@@ -1805,61 +1841,6 @@ squares_pair([A, B|T], [C, D|T0]) ->
 squares_pair(_, _) ->
     0.
 
-%%
-apply_penalty_rule_3(Candidate) ->
-    RowScores = [rule3(Row, 0) || Row <- Candidate],
-    ColumnScores = [rule3(Col, 0) || Col <- rows_to_columns(Candidate)],
-    lists:sum(RowScores) + lists:sum(ColumnScores).
-%
-rule3(Row = [1|T], Score) ->
-    Ones = lists:takewhile(fun(X) -> X =:= 1 end, Row),
-    Scale = length(Ones),
-    case Scale * 7 of
-        Length when Length > length(Row) ->
-            rule3(T, Score);
-        Length ->
-            case is_11311_pattern(lists:sublist(Row, Length), Scale) of
-                true ->
-                    rule3(T, Score + ?PENALTY_RULE_3);
-                false ->
-                    rule3(T, Score)
-            end
-    end;
-rule3([_|T], Score) ->
-    rule3(T, Score);
-rule3([], Acc) ->
-    Acc.
-%
-is_11311_pattern(List, Scale) ->
-    List0 = lists:map(fun(X) when X =:= 1 -> 1; (_) -> 0 end, List),
-    Result = condense(List0, Scale, []),
-    Result =:= [1,0,1,1,1,0,1].
-%
-condense([], _, Acc) ->
-    lists:reverse(Acc);
-condense(L, Scale, Acc) ->
-    {H, T} = lists:split(Scale, L),
-    case lists:sum(H) of
-        Scale ->
-            condense(T, Scale, [1|Acc]);
-        0 ->
-            condense(T, Scale, [0|Acc]);
-        _ ->
-            undefined
-    end.
-
-%%
-apply_penalty_rule_4(Candidate) ->
-    Proportion = rule4(Candidate, 0, 0),
-    %?TTY({proportion, Proportion}),
-    ?PENALTY_RULE_4 * (trunc(abs(Proportion * 100 - 50)) div 5).
-%
-rule4([H|T], Dark, All) ->
-    All0 = All + length(H),
-    Dark0 = Dark + length([X || X <- H, X =:= 1]),
-    rule4(T, Dark0, All0);
-rule4([], Dark, All) ->
-    Dark / All.
 
 %
 rows_to_columns(L) ->
