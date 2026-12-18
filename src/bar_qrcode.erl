@@ -1219,8 +1219,11 @@ escape_percents(Items, false) ->
 escape_percents(Items, true) ->
     [escape_item(Item) || Item <- Items].
 
-escape_item({Mode, Eci, Data}) -> {Mode, Eci, escape_percents(Data)};
-escape_item(fnc1) -> fnc1.
+%% Only alphanumeric segments read a percent as a separator (7.4.8.2), so
+%% only there a literal percent must be doubled; in a byte segment the
+%% separator is the GS character and a percent is an ordinary data byte.
+escape_item({alphanumeric, Eci, Data}) -> {alphanumeric, Eci, escape_percents(Data)};
+escape_item(Item) -> Item.
 
 escape_percents(<<$%, Rest/binary>>) -> <<$%, $%, (escape_percents(Rest))/binary>>;
 escape_percents(<<Char, Rest/binary>>) -> <<Char, (escape_percents(Rest))/binary>>;

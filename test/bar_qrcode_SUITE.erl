@@ -350,7 +350,12 @@ gs1_percent_escaping(_Config) ->
     [Part] = bar_qrcode:make_parts([{alphanumeric, <<"A%B">>}], parse(#{format => gs1})),
     ?assertEqual([{alphanumeric, 3, <<"A%%B">>}], maps:get(plan, Part)),
     [Plain] = bar_qrcode:make_parts([{alphanumeric, <<"A%B">>}], parse(#{})),
-    ?assertEqual([{alphanumeric, 3, <<"A%B">>}], maps:get(plan, Plain)).
+    ?assertEqual([{alphanumeric, 3, <<"A%B">>}], maps:get(plan, Plain)),
+    [Byte] = bar_qrcode:make_parts([{byte, <<"A%B">>}], parse(#{format => gs1})),
+    ?assertEqual([{byte, 3, <<"A%B">>}], maps:get(plan, Byte)),
+    [Mixed] = bar_qrcode:make_parts([{byte, <<"A%B">>}, fnc1, {byte, <<"C">>}],
+                                    parse(#{format => gs1})),
+    ?assertEqual([{byte, 3, <<"A%B">>}, {byte, 3, <<16#1D, "C">>}], maps:get(plan, Mixed)).
 
 %% A message with separators that does not fit into one symbol is cut into a
 %% set (8.1): the separators have become data, so they survive the cut like
