@@ -1787,67 +1787,23 @@ rule1_row([], Score) ->
     Score.
 
 %%
-apply_penalty_rule_2(_M = [H, H0|T]) ->
-%    ?TTY(M),
-    Blocks = rule2(1, 1, H, H0, [H0|T], []),
-    Blocks0 = composite_blocks(Blocks, []),
-    Blocks1 = composite_blocks(Blocks0, []),
-%    ?TTY(Blocks1),
-    score_blocks(Blocks1, 0).
+apply_penalty_rule_2(Candidate) ->
+    ?PENALTY_RULE_2 * monochrome_squares(Candidate, 0).
 
-score_blocks([{_, {M, N}, _}|T], Acc) ->
-    Score = ?PENALTY_RULE_2 * (M - 1) * (N - 1),
-    score_blocks(T, Acc + Score);
-score_blocks([], Acc) ->
+% A block of one colour of M by N modules holds (M-1) * (N-1) squares of
+% 2 x 2 modules, so the penalty of rule 2 is the number of those squares
+% seen over every pair of neighbouring rows; the columns hold the very
+% same squares, and no blocks have to be built to know it.
+monochrome_squares([R1, R2|T], Acc) ->
+    monochrome_squares([R2|T], Acc + squares_pair(R1, R2));
+monochrome_squares(_, Acc) ->
     Acc.
 
-rule2(X, Y, [H, H|T], [H, H|T0], Rows, Acc) ->
-    rule2(X + 1, Y, [H|T], [H|T0], Rows, [{{X, Y}, {2, 2}, H}|Acc]);
-rule2(X, Y, [_|T], [_|T0], Rows, Acc) ->
-    rule2(X + 1, Y, T, T0, Rows, Acc);
-rule2(_, Y, [], [], [H, H0|T], Acc) ->
-    rule2(1, Y + 1, H, H0, [H0|T], Acc);
-rule2(_, _, [], [], [_], Acc) ->
-    lists:reverse(Acc).
-
-composite_blocks([H|T], Acc) ->
-    {H0, T0} = composite_block(H, T, []),
-    composite_blocks(T0, [H0|Acc]);
-composite_blocks([], Acc) ->
-    lists:reverse(Acc).
-
-composite_block(B, [H|T], Acc) ->
-    case combine_block(B, H) of
-        false ->
-            composite_block(B, T, [H|Acc]);
-        B0 ->
-            composite_block(B0, T, Acc)
-    end;
-composite_block(B, [], Acc) ->
-    {B, lists:reverse(Acc)}.
-
-% Does Block 0 contain the Block 1 coordinate?
-combine_block(B = {{X, Y}, {SX, SY}, _}, B0 = {{X0, Y0}, _, _})
-  when X0 < X + SX orelse Y0 < Y + SY  ->
-    combine_block0(B, B0);
-combine_block(_, _) ->
-    false.
-
-% are they same valued?
-combine_block0(B = {_, _, V}, B0 = {_, _, V0})
-  when V =:= V0 orelse (V =/= 1 andalso V0 =/= 1) ->
-    combine_block1(B, B0);
-combine_block0(_, _) ->
-    false.
-
-% is B extended by B0 horizontally?
-combine_block1({{X, Y}, {SX, SY}, V}, {{X0, Y}, {SX0, SY}, _}) when X0 =:= X + SX - 1 ->
-    {{X, Y}, {SX + SX0 - 1, SY}, V};
-% is B extended by B0 vertically?
-combine_block1({{X, Y}, {SX, SY}, V}, {{X, Y0}, {SX, SY0}, _}) when Y0 =:= Y + SY - 1 ->
-    {{X, Y}, {SX, SY + SY0 - 1}, V};
-combine_block1(_, _) ->
-    false.
+squares_pair([A, B|T], [C, D|T0]) ->
+    (case A =:= B andalso A =:= C andalso A =:= D of true -> 1; false -> 0 end) +
+    squares_pair([B|T], [D|T0]);
+squares_pair(_, _) ->
+    0.
 
 %%
 apply_penalty_rule_3(Candidate) ->
