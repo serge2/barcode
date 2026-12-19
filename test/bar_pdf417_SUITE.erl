@@ -20,6 +20,7 @@
          byte_eci/1,
          structured_set/1,
          macro_block/1,
+         macro_optional_fields/1,
          structured_size_required/1,
          ecc_level_of_the_symbol/1,
          matrix_and_level_errors/1,
@@ -36,6 +37,7 @@ all() -> [symbol_shape,
           byte_eci,
           structured_set,
           macro_block,
+          macro_optional_fields,
           structured_size_required,
           ecc_level_of_the_symbol,
           matrix_and_level_errors,
@@ -311,6 +313,48 @@ row_height_and_quiet_zone(_Config) ->
                  bar_pdf417:encode(<<"Hello">>, #{row_height => 2})),
     ?assertError({invalid_option, quiet_zone, 1},
                  bar_pdf417:encode(<<"Hello">>, #{quiet_zone => 1})).
+
+%% The optional fields of the control block, H.1.  Every field opens with 923
+%% and the designator of its own, and carries its data in the compaction the
+%% table names for it: the text mode for the name of the file and for a
+%% sender that is a name, the digit mode for a sender of digits, for the time
+%% and for the checksum.  The example of H.4 asks for the sender "CEN BE".
+macro_optional_fields(_Config) ->
+    Segments = [{text, <<"ABC">>}],
+    ?assertEqual([], bar_pdf417:macro_fields(Segments, #{})),
+    ?assertEqual([923, 0, 158, 334],
+                 bar_pdf417:macro_fields(Segments, #{macro_file_name => <<"FILE">>})),
+    ?assertEqual([923, 3, 64, 416, 34],
+                 bar_pdf417:macro_fields(Segments, #{macro_sender => <<"CEN BE">>})),
+    %% A sender of digits stays in the digit mode of the table, and the time
+    %% of H.1 is a number of that mode too.
+    ?assertEqual([923, 3, 1, 223],
+                 bar_pdf417:macro_fields(Segments, #{macro_sender => <<"123">>})),
+    ?assertEqual([923, 2, 124, 745],
+                 bar_pdf417:macro_fields(Segments, #{macro_timestamp => 12345})),
+    %% The checksum of H.1 is the CRC-16 of the whole message, two codewords
+    %% of the digit mode.
+    ?assertEqual([923, 6, 156, 782],
+                 bar_pdf417:macro_fields(Segments, #{macro_checksum => true})),
+    %% The fields follow one another in the order of their designators, and
+    %% H.2.4 keeps the terminator of the last symbol at the very end, after
+    %% them all.
+    ?assertEqual([923, 0, 158, 334, 923, 2, 124, 745, 923, 3, 64, 416, 34,
+                  923, 4, 64, 416, 34, 923, 6, 156, 782],
+                 bar_pdf417:macro_fields(
+                   Segments,
+                   #{macro_file_name => <<"FILE">>, macro_timestamp => 12345,
+                     macro_sender => <<"CEN BE">>, macro_addressee => <<"CEN BE">>,
+                     macro_checksum => true})),
+    ?assertEqual([928, 111, 103, 17, 53, 923, 1, 111, 104, 923, 3, 64, 416, 34, 922],
+                 bar_pdf417:macro_block(3, true, [17, 53],
+                                        [923, 1, 111, 104, 923, 3, 64, 416, 34])),
+    %% An option that is not a text, not a number of the right kind, is an
+    %% invalid option.
+    ?assertError({invalid_option, macro_sender, 3},
+                 bar_pdf417:encode(<<"Hello">>, #{macro_sender => 3})),
+    ?assertError({invalid_option, macro_timestamp, <<"now">>},
+                 bar_pdf417:encode(<<"Hello">>, #{macro_timestamp => <<"now">>})).
 
 %% The row indicators of 5.11.3: the two codewords that stand next to the
 %% start and the stop sign of every row carry the number of the row, the

@@ -24,14 +24,16 @@
 % The quiet zone around the symbol, 10 modules on all four sides by default
 %   (5.8.3)                                 - yes, the option `quiet_zone'
 %
-% What the coder does not do:
 % Macro PDF417, the structured append of PDF417 (5.13): the message is
 %   divided between the symbols of a set when one symbol cannot carry it,
 %   every symbol carries its control block of 5.2.3 d) with the marker 928,
-%   the index of the segment, the identity of the file, the field of the
-%   number of segments (923) and, in the last symbol, the terminator 922.
-%   Asked for by the option `structured`
-%                                           - yes, the segment count only
+%   the index of the segment, the identity of the file, the fields of
+%   table H.1 the caller named and, in the last symbol, the terminator 922.
+%   Asked for by the option `structured', the fields by `macro_file_name',
+%   `macro_timestamp', `macro_sender', `macro_addressee', `macro_checksum'
+%                                           - yes
+%
+% What the coder does not do:
 % GLI, the generalized interpretation of 5.5 and Appendix M
 %                                           - no
 % Compact PDF417, the shortened ends of the rows (5.12)
@@ -72,6 +74,8 @@
          %% which checks the codewords against the tables of the standard.
          segments_to_codewords/1,
          macro_control_block/4,
+         macro_fields/2,
+         macro_block/4,
          %% The row indicators are exported only for the test suite, which
          %% checks them against the formulas of 5.11.3.
          add_row_indicators/6
@@ -1272,7 +1276,12 @@
 -define(MACRO_MARKER, 928).
 -define(MACRO_OPTIONAL_TAG, 923).
 -define(MACRO_TERMINATOR, 922).
+-define(MACRO_FIELD_NAME, 0).
 -define(MACRO_FIELD_SEGMENTS, 1).
+-define(MACRO_FIELD_TIME, 2).
+-define(MACRO_FIELD_SENDER, 3).
+-define(MACRO_FIELD_ADDRESSEE, 4).
+-define(MACRO_FIELD_CHECKSUM, 6).
 -define(MACRO_MAX_SEGMENTS, 99999).
 
 % The same limits from the other side, 4.5 d) 3) and 5.2.1: at most 928
@@ -1309,7 +1318,12 @@
           rows => undefined,
           columns => undefined,
           row_height => ?ROW_HEIGHT,
-          quiet_zone => ?QUIET_ZONE
+          quiet_zone => ?QUIET_ZONE,
+          macro_file_name => undefined,
+          macro_sender => undefined,
+          macro_addressee => undefined,
+          macro_timestamp => undefined,
+          macro_checksum => false
          }).
 
 -spec encode([segment()] | binary(), options()) -> [symbol()] | no_return().
@@ -1353,6 +1367,16 @@ check_option(quiet_zone, Value, Acc) when is_integer(Value),
                                           Value >= ?MIN_QUIET_ZONE,
                                           Value =< ?MAX_QUIET_ZONE ->
     Acc#{quiet_zone => Value};
+check_option(macro_file_name, Value, Acc) when is_binary(Value) ->
+    Acc#{macro_file_name => Value};
+check_option(macro_sender, Value, Acc) when is_binary(Value) ->
+    Acc#{macro_sender => Value};
+check_option(macro_addressee, Value, Acc) when is_binary(Value) ->
+    Acc#{macro_addressee => Value};
+check_option(macro_timestamp, Value, Acc) when is_integer(Value), Value >= 0 ->
+    Acc#{macro_timestamp => Value};
+check_option(macro_checksum, Value, Acc) when is_boolean(Value) ->
+    Acc#{macro_checksum => Value};
 check_option(Key, Value, _Acc) ->
     error({invalid_option, Key, Value}).
 
@@ -1488,9 +1512,13 @@ symbol(Codewords, Control, #{rows := RowsNum, columns := ColsNum,
 macro_symbols(Segments, Options) ->
     {Rows, Columns} = set_size(Options),
     FileId = file_id(segments_to_codewords(Segments)),
-    % The capacity is taken with the widest control block of the set, the one
-    % of the last symbol, so that no symbol of the set overflows.
-    ControlSize = length(macro_control_block(0, 1, true, FileId)),
+    % H.1: the fields the caller named.  H.4 puts them in the first symbol of
+    % the set, and the capacity of every symbol is taken with the widest
+    % control block of the set, the one of the first symbol here, so that no
+    % symbol of the set overflows.
+    Fields = macro_fields(Segments, Options),
+    ControlSize = length(macro_block(0, true, FileId, segment_count_field(1)))
+                    + length(Fields),
     #{ecc_level := Level} = plan(0, ControlSize, Options),
     Capacity = Rows * Columns - 1 - ControlSize - ecc_size(Level),
     true = Capacity > 0 orelse error({too_small_matrix, {Rows, Columns}}),
@@ -1503,7 +1531,8 @@ macro_symbols(Segments, Options) ->
        true ->
             [begin
                  Codewords = segments_to_codewords(Group),
-                 Block = macro_control_block(Index, Count, Index =:= Count - 1, FileId),
+                 Block = macro_block(Index, Index =:= Count - 1, FileId,
+                                     segment_count_field(Count) ++ Fields),
                  symbol(Codewords, Block, plan(length(Codewords), length(Block), Options))
              end
              || {Index, Group} <- lists:zip(lists:seq(0, Count - 1), Groups)]
@@ -1577,15 +1606,89 @@ pack_pieces(Sized, Capacity) ->
 %% opens the digit mode here.
 -spec macro_control_block(0..99998, 1..99999, boolean(), [0..899]) -> [0..928].
 macro_control_block(Index, Count, Last, FileId) ->
+    macro_block(Index, Last, FileId, segment_count_field(Count)).
+
+
+%% The same block with the optional fields the caller named standing between
+%% the identity of the file and the terminator: H.2.4 puts the terminator at
+%% the very end of the block, after the fields of the symbol.
+-spec macro_block(0..99998, boolean(), [0..899], [0..928]) -> [0..928].
+macro_block(Index, Last, FileId, Fields) ->
     Terminator = case Last of
                      true -> [?MACRO_TERMINATOR];   % H.2.4: 922 closes the last block
                      false -> []
                  end,
     [?MACRO_MARKER] ++
         digits_values(padded(Index, 5)) ++ FileId ++
-        [?MACRO_OPTIONAL_TAG, ?MACRO_FIELD_SEGMENTS] ++ digits_values(padded(Count, 5)) ++
+        Fields ++
         Terminator.
 
+
+%% H.1: a field opens with 923 and the byte of its designator, and carries
+%% its data in the compaction the table names for it — the digit mode for the
+%% numbers, the text mode for a name.  The mode of the data before the block
+%% is left behind, so the field of a name opens its own text mode.
+segment_count_field(Count) ->
+    macro_field(?MACRO_FIELD_SEGMENTS, digits_values(padded(Count, 5))).
+
+
+%% The fields of the caller: the name of the file, its time, the sender and
+%% the addressee, and the checksum of the whole message.  H.1 names the
+%% designator and the compaction of every one of them.
+-spec macro_fields([segment()], options()) -> [0..928].
+macro_fields(Segments, Options) ->
+    lists:flatmap(fun({Designator, Codewords}) ->
+                          case Codewords of
+                              undefined -> [];
+                              _ -> macro_field(Designator, Codewords)
+                      end
+                  end,
+                  [{?MACRO_FIELD_NAME,
+                    text_field(maps:get(macro_file_name, Options, undefined))},
+                   {?MACRO_FIELD_TIME,
+                    digits_field(maps:get(macro_timestamp, Options, undefined))},
+                   {?MACRO_FIELD_SENDER,
+                    name_field(maps:get(macro_sender, Options, undefined))},
+                   {?MACRO_FIELD_ADDRESSEE,
+                    name_field(maps:get(macro_addressee, Options, undefined))},
+                   {?MACRO_FIELD_CHECKSUM,
+                    checksum_field(maps:get(macro_checksum, Options, false),
+                                   Segments)}]).
+
+macro_field(Designator, Codewords) ->
+    [?MACRO_OPTIONAL_TAG, Designator] ++ Codewords.
+
+text_field(undefined) -> undefined;
+text_field(Name) -> segments_to_codewords([{text, Name}]).
+
+digits_field(undefined) -> undefined;
+digits_field(Number) -> digits_values(integer_to_list(Number)).
+
+%% The sender and the addressee of H.1 are numbers in the digit mode and
+%% names in the text mode; the example H.4 gives, "CEN BE", is the second.
+name_field(undefined) -> undefined;
+name_field(Value) ->
+    Chars = binary_to_list(Value),
+    case lists:all(fun is_digit/1, Chars) of
+        true -> digits_values(Chars);
+        false -> segments_to_codewords([{text, Value}])
+    end.
+
+is_digit(Char) -> Char >= $0 andalso Char =< $9.
+
+%% H.1: the checksum is the CRC-16 of the whole message before any ECI of the
+%% encoding, and H.1 counts it as two codewords.
+checksum_field(false, _Segments) -> undefined;
+checksum_field(true, Segments) ->
+    digits_values(integer_to_list(message_crc(Segments))).
+
+message_crc(Segments) ->
+    lists:foldl(fun crc16_byte/2, 16#FFFF,
+                 lists:flatmap(fun segment_bytes/1, Segments)).
+
+segment_bytes({_, _, Bin}) -> binary_to_list(Bin);
+segment_bytes({_, Bin}) -> binary_to_list(Bin);
+segment_bytes(Bin) when is_binary(Bin) -> binary_to_list(Bin).
 
 %% The identity every symbol of one set carries (H.2.2): codewords of 0..899
 %% read as the digits of a number of base 900.  Two of them tell one set of
