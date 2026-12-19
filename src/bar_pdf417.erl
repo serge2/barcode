@@ -55,7 +55,8 @@
 %                                           - no
 % Segments of the message: the request is a list of pieces, every piece either
 %   a binary the coder compacts as it sees fit or a pair of a mode and its
-%   data, the modes of 5.4.1.1 being text, digit and byte
+%   data, the modes of 5.4.1.1 being text, digit and byte, and `auto' naming
+%   the choice the coder makes on its own
 %                                           - yes
 %
 % The contract: encode/2 takes the list of segments and an options map, and
@@ -85,10 +86,10 @@
 
 %% A piece of the message and the compaction mode its data is to be carried
 %% in (5.4.1.1): the text mode of 5.4.2, the digit mode of 5.4.4 or the byte
-%% mode of 5.4.3.  A bare binary is a piece the coder compacts on its own,
-%% switching the modes where it sees fit.
+%% mode of 5.4.3.  `auto' asks the coder to choose the mode, possibly
+%% switching it inside the piece; a bare binary means the same thing.
 -type compaction() :: text | digit | byte.
--type segment() :: binary() | {compaction(), binary()}.
+-type segment() :: binary() | {compaction() | auto, binary()}.
 
 %% A symbol the coder reports: the size of the bitmap in modules and the
 %% modules themselves, the dark module being 1.
@@ -1591,6 +1592,11 @@ segment_to_codewords(Bin, {Mode, SubMode}) when is_binary(Bin) ->
     % fell into, and that is not worth tracking: the next segment pays for a
     % latch that may turn out to be one too many, which 5.4.1.1 allows.
     {Codewords, {?MODE_NONE, ?SUBMODE_ALPHA}};
+
+% `auto' names the very thing a bare binary asks for: the coder chooses the
+% mode itself and switches it where the data asks for it.
+segment_to_codewords({auto, Bin}, State) when is_binary(Bin) ->
+    segment_to_codewords(Bin, State);
 
 segment_to_codewords({text, Bin}, {Mode, SubMode}) ->
     Chars = binary_to_list(Bin),

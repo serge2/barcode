@@ -114,6 +114,13 @@ compaction_modes(_Config) ->
     %% 5.4.2, table 6: "PDF417" is the worked example of the standard.
     ?assertEqual([453, 178, 121, 239],
                  bar_pdf417:segments_to_codewords([<<"PDF417">>])),
+    %% `auto' names the choice a bare binary already asks for: the coder picks
+    %% the mode itself, so the two requests ask for the same codewords.
+    ?assertEqual(bar_pdf417:segments_to_codewords([<<"PDF417">>]),
+                 bar_pdf417:segments_to_codewords([{auto, <<"PDF417">>}])),
+    ?assertEqual(bar_pdf417:segments_to_codewords([<<"12345">>, <<"AB">>]),
+                 bar_pdf417:segments_to_codewords([{auto, <<"12345">>},
+                                                   {auto, <<"AB">>}])),
     %% 5.4.4: the digit mode is latched by 902, the digits of a group of at
     %% most 44 carry a leading 1 and become base 900.
     ?assertEqual([902, 211, 358, 354, 304, 269, 753, 190],
