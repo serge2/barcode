@@ -1,19 +1,80 @@
 -module(bar_pdf417).
 
 % The generator of PDF417 bar code symbologies
-% Mode switching is supported
-% Automatic choosing of the ECC Level (0 - 5)
-% ECC Levels 6 - 8 are not supported
-% Doesn't support Macro
-% Doesn't support ECI (Extended Channel Interpretation)
-% Doesn't support generation of the Compact form
-
+% Based on "ГОСТ ISO/IEC 15438-2018 (ISO/IEC 15438:2015)"
+%
+% What the coder does:
+% Text compaction with its four submodes, the latches and the shifts between
+%   them (5.4.2)                            - yes
+% Digit compaction (5.4.4)                  - yes
+% Byte compaction, the latches 901 and 924 and the shift 913 (5.4.3)
+%                                           - yes
+% Choosing the compaction mode over the text it is given
+%                                           - yes
+% Error correction, levels 0 to 5 (5.7.1), the level chosen by the coder
+% The matrix, the symbol length descriptor and the padding codewords
+%   (5.9.2)                                 - yes
+% The clusters, the row indicators, the start and the stop signs
+%   (5.3.2, 5.11)                           - yes
+% The quiet zone of 10 modules on all four sides (5.8.3)
+%                                           - yes, fixed
+%
+% What the coder does not do:
+% Error correction levels 6, 7 and 8 (5.7.1)
+%                                           - no, the coefficients of the
+%                                             generator polynomials stop at
+%                                             level 5
+% Macro PDF417, which is the structured append of PDF417 (5.13): the macro
+%   descriptor, the optional fields and the terminator, the codewords 928,
+%   923 and 922.  A message is always carried by one symbol, and a message
+%   that does not fit is refused instead of being divided
+%                                           - no
+% ECI, the extended channel interpretation (5.5): the codewords 925, 926 and
+%   927 are never emitted, so the bytes of the byte mode keep the default
+%   interpretation of Annex B (ECI 3)      - no
+% GLI, the generalized interpretation of 5.5 and Appendix M
+%                                           - no
+% Compact PDF417, the shortened ends of the rows (5.12)
+%                                           - no
+% The composite component: the linkage flags 918 and 920 (5.4.1.5)
+%                                           - no
+% Init/Reader Programming, the codeword 921 (5.4.1.4)
+%                                           - no
+% The reserved codewords 903..912, 914..917 and 919 (table 3)
+%                                           - no
+% Anything the caller may want to set: the error correction level, the number
+%   of rows and columns, the aspect ratio, the quiet zone (5.8, 5.9).  The
+%   second argument of encode/2 is ignored
+%                                           - no
+% Segments of the message: the request is a list of pieces, every piece either
+%   a binary the coder compacts as it sees fit or a pair of a mode and its
+%   data, the modes of 5.4.1.1 being text, digit and byte
+%                                           - yes
+%
+% The contract follows the one of bar_qrcode: encode/2 takes the list of
+% segments and an options map, and reports a list of symbols, one per symbol
+% of a structured message.  The options the QR coder offers (the level, the
+% size, the quiet zone, the format, the interpretation) are still to be added.
 
 -export([
-         encode/2
+         encode/2,
+         %% The stage of the segments is exported only for the test suite,
+         %% which checks the codewords against the tables of the standard.
+         segments_to_codewords/1
         ]).
 
 -type options() :: #{}. % No options supported
+
+%% A piece of the message and the compaction mode its data is to be carried
+%% in (5.4.1.1): the text mode of 5.4.2, the digit mode of 5.4.4 or the byte
+%% mode of 5.4.3.  A bare binary is a piece the coder compacts on its own,
+%% switching the modes where it sees fit.
+-type compaction() :: text | digit | byte.
+-type segment() :: binary() | {compaction(), binary()}.
+
+%% A symbol the coder reports: the size of the bitmap in modules and the
+%% modules themselves, the dark module being 1.
+-type symbol() :: {pos_integer(), pos_integer(), bitstring()}.
 
 -define(SCHEMA,
         {
@@ -1032,6 +1093,7 @@
 -define(START_SCHEMA, 81111113).
 -define(STOP_SCHEMA, 711311121).
 
+-define(MODE_NONE, 0).
 -define(MODE_TEXT, 1).
 -define(MODE_DIGITS, 2).
 -define(MODE_BYTES, 3).
@@ -1094,13 +1156,13 @@
           quiet => true
          }).
 
--spec encode(Text, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Options :: options(), Width::pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring().
-encode(Text, _Options) ->
+-spec encode([segment()] | binary(), options()) -> [symbol()] | no_return().
+encode(Text, Options) when is_binary(Text) ->
+    % A bare binary is the whole message left to the coder: one auto segment.
+    encode([Text], Options);
+encode(Segments, _Options) when is_list(Segments) ->
 %    Options = maps:merge(?DEFAULT_OPTS, InOpts),
-    Chars = binary_to_list(Text),
-    Codewords = chars_to_codewords(?MODE_TEXT, ?SUBMODE_ALPHA, Chars, []),
+    Codewords = segments_to_codewords(Segments),
     RawSize = length(Codewords),
     % 5.6: the data codewords subsequence is the symbol length descriptor,
     % the data codewords and the padding codewords.  4.5 allows at most 925
@@ -1121,7 +1183,83 @@ encode(Text, _Options) ->
     BitmapList = encode_codewords(ColsNum, RowsNum, EccLevel, FullCodewords),
     Width = bit_size(hd(BitmapList)),
     Height = length(BitmapList),
-    {Width, Height, list_to_bitstring(BitmapList)}.
+    % 5.13: a message too long for one symbol is to be divided between the
+    % symbols of a Macro PDF417 block, so the coder reports a list of symbols
+    % already; the block itself is not built yet, and the list holds the one
+    % symbol the message is carried by.
+    [{Width, Height, list_to_bitstring(BitmapList)}].
+
+
+%% The data codewords of the message: every segment is encoded in the
+%% compaction mode it asks for, and the coder switches the modes of 5.4.1.1
+%% between them.  Exported for the test suite, which checks the codewords
+%% against the tables of the standard on their own.
+-spec segments_to_codewords([segment()]) -> [0..928].
+segments_to_codewords(Segments) ->
+    % The state carried from one segment to the next is the compaction mode
+    % and, within the text mode, its submode: 5.4.2.4 leaves the submode of
+    % the last pair of codewords in force, so a segment that starts in the
+    % text mode continues the submode the previous one ended in.
+    {PerSegment, _State} =
+        lists:mapfoldl(fun(Segment, State) -> segment_to_codewords(Segment, State) end,
+                       {?MODE_TEXT, ?SUBMODE_ALPHA}, join_text_runs(Segments)),
+    lists:append(PerSegment).
+
+
+% 5.4.2: the submodes of the text mode run over pairs of codewords, so a run
+% of text is one unit; the text segments that follow one another are joined
+% into a single run, which is what the symbology carries anyway.
+join_text_runs([{text, A}, {text, B} | Rest]) ->
+    join_text_runs([{text, <<A/binary, B/binary>>} | Rest]);
+join_text_runs([Segment | Rest]) ->
+    [Segment | join_text_runs(Rest)];
+join_text_runs([]) ->
+    [].
+
+
+% The mode a segment asks for and the state it leaves behind, {Mode, SubMode}.
+% The text mode is the default at the start of a symbol (5.4.2.1) and it
+% starts in the Alpha submode, so the first segment of a symbol needs no latch
+% of its own.
+segment_to_codewords(Bin, {Mode, SubMode}) when is_binary(Bin) ->
+    Codewords = chars_to_codewords(Mode, SubMode, binary_to_list(Bin), []),
+    % The automatic coder ends in whichever mode the last run of the data
+    % fell into, and that is not worth tracking: the next segment pays for a
+    % latch that may turn out to be one too many, which 5.4.1.1 allows.
+    {Codewords, {?MODE_NONE, ?SUBMODE_ALPHA}};
+
+segment_to_codewords({text, Bin}, {Mode, SubMode}) ->
+    Chars = binary_to_list(Bin),
+    case lists:all(fun is_text_char/1, Chars) of
+        true ->
+            {Codewords, OutSubMode} = encode_text(Chars, Mode, SubMode),
+            {Codewords, {?MODE_TEXT, OutSubMode}};
+        false ->
+            error({incorrect_segment, {text, Bin}})
+    end;
+
+segment_to_codewords({digit, Bin}, _State) ->
+    Chars = binary_to_list(Bin),
+    case lists:all(fun is_text_digit/1, Chars) of
+        true ->
+            % 5.4.4: the digit mode is latched, then the digits go in groups
+            % of at most 44, every group with its leading 1.
+            {[?DIGIT_MODE_FIX | digits_values(Chars)], {?MODE_DIGITS, ?SUBMODE_ALPHA}};
+        false ->
+            error({incorrect_segment, {digit, Bin}})
+    end;
+
+segment_to_codewords({byte, Bin}, {Mode, SubMode}) ->
+    Chars = binary_to_list(Bin),
+    if Chars == [] ->
+           {[], {?MODE_BYTES, SubMode}};
+       % 5.4.3.1: the byte shift 913 stands for a single byte and may take the
+       % place of the latch only within the text mode.
+       length(Chars) == 1 andalso Mode == ?MODE_TEXT ->
+           {encode_one_byte(Chars), {Mode, SubMode}};
+       true ->
+           {encode_bytes(Chars), {?MODE_BYTES, SubMode}}
+    end.
 
 chars_to_codewords(Mode, SubMode, [_|_] = Chars, CodewordsAcc) ->
     {Digits, RestChars} = split_digit_chars(Chars),
@@ -1153,9 +1291,17 @@ split_digit_chars(Chars) ->
     lists:splitwith(fun(Char) -> Char >= $0 andalso Char =< $9 end, Chars).
 
 split_text_chars(Chars) ->
-    lists:splitwith(fun(Char) -> (Char >= 32 andalso Char =< 126) orelse
-                                 Char == 9 orelse Char == 10 orelse Char == 13
-                    end, Chars).
+    lists:splitwith(fun is_text_char/1, Chars).
+
+% The signs the text mode of 5.4.2 carries: the graphic signs of ASCII and the
+% three control characters of table 5.
+is_text_char(Char) ->
+    (Char >= 32 andalso Char =< 126) orelse
+    Char == 9 orelse Char == 10 orelse Char == 13.
+
+% A sign of the digit mode of 5.4.4.
+is_text_digit(Char) ->
+    Char >= $0 andalso Char =< $9.
 
 split_bytes(Chars) ->
     split_bytes(Chars, []).
@@ -1174,16 +1320,20 @@ split_bytes([], Acc) ->
 
 
 encode_digits(Chars) ->
-    encode_digits(Chars, [?DIGIT_MODE_FIX]).
+    [?DIGIT_MODE_FIX | digits_values(Chars)].
 
-encode_digits([_|_] = Chars, ValuesAcc) ->
+% 5.4.4: the digits go in groups of at most 44, every group with a leading 1
+% added to it, and every group becomes its own run of base 900 codewords.
+digits_values(Chars) -> digits_values(Chars, []).
+
+digits_values([_|_] = Chars, ValuesAcc) ->
     {Digits, RestChars} = if length(Chars) < 44 -> {Chars, []};
                              true -> lists:split(44, Chars)
                           end,
     Number = list_to_integer([$1 | Digits]),
     Values = number_to_base900(Number),
-    encode_digits(RestChars, ValuesAcc ++ Values);
-encode_digits([], ValuesAcc) ->
+    digits_values(RestChars, ValuesAcc ++ Values);
+digits_values([], ValuesAcc) ->
     ValuesAcc.
 
 number_to_base900(Number) ->

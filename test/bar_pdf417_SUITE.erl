@@ -14,12 +14,16 @@
 
 -export([symbol_shape/1,
          png_of_the_symbol/1,
-         incorrect_text/1]).
+         incorrect_text/1,
+         incorrect_segment/1,
+         compaction_modes/1]).
 
 -spec all() -> [atom()].
 all() -> [symbol_shape,
           png_of_the_symbol,
-          incorrect_text].
+          incorrect_text,
+          incorrect_segment,
+          compaction_modes].
 
 -spec suite() -> [[]].
 suite() -> [].
@@ -51,7 +55,8 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {ReportedWidth, ReportedHeight, Bitmap} = bar_pdf417:encode(Text, #{}),
+              [Symbol] = bar_pdf417:encode(Text, #{}),
+              {ReportedWidth, ReportedHeight, Bitmap} = Symbol,
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width * Height, bit_size(Bitmap))
       end,
@@ -62,7 +67,8 @@ symbol_shape(_Config) ->
 png_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {W, H, Bitmap} = bar_pdf417:encode(Text, #{}),
+              [Symbol] = bar_pdf417:encode(Text, #{}),
+              {W, H, Bitmap} = Symbol,
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),
@@ -78,7 +84,43 @@ png_of_the_symbol(_Config) ->
 incorrect_text(_Config) ->
     ?assertException(error, incorrect_text, bar_pdf417:encode(binary:copy(<<"Hello, world!">>, 200), #{})).
 
-%%%===================================================================
+%% A segment of data the named mode cannot carry is refused too: the coder
+%% does not quietly slip it into another mode instead.
+incorrect_segment(_Config) ->
+    lists:foreach(
+      fun(Segment) ->
+              ?assertException(error, {incorrect_segment, _},
+                               bar_pdf417:encode([Segment], #{}))
+      end,
+      [{digit, <<"12a">>}, {digit, <<"1 2">>}, {text, <<"ab\x00c">>}]).
+
+%% The codewords a list of segments becomes.  The values below are read off
+%% the tables of the standard, not off the coder.
+compaction_modes(_Config) ->
+    %% 5.4.2, table 6: "PDF417" is the worked example of the standard.
+    ?assertEqual([453, 178, 121, 239],
+                 bar_pdf417:segments_to_codewords([<<"PDF417">>])),
+    %% 5.4.4: the digit mode is latched by 902, the digits of a group of at
+    %% most 44 carry a leading 1 and become base 900.
+    ?assertEqual([902, 211, 358, 354, 304, 269, 753, 190],
+                 bar_pdf417:segments_to_codewords([{digit, <<"12345678901234567890">>}])),
+    %% A group of two digits is 112, and the text mode has to be latched back
+    %% by 900: A and B are 0 and 1 of the alpha submode, 0*30 + 1 = 1.
+    ?assertEqual([902, 112, 900, 1],
+                 bar_pdf417:segments_to_codewords([{digit, <<"12">>}, {text, <<"AB">>}])),
+    %% 5.4.3.1: one byte in the text mode is the shift 913 and the byte
+    %% itself; six bytes are the latch 924 and five base 900 codewords.
+    ?assertEqual([913, 65],
+                 bar_pdf417:segments_to_codewords([{byte, <<"A">>}])),
+    ?assertEqual([924, 163, 179, 507, 603, 522],
+                 bar_pdf417:segments_to_codewords([{byte, <<"abcdef">>}])),
+    %% Bytes that are not a multiple of six go under the latch 901, one
+    %% codeword each, and the digit mode is latched again after them.
+    ?assertEqual([1, 89, 901, 0, 1, 2, 902, 222, 199],
+                 bar_pdf417:segments_to_codewords(
+                   [{text, <<"ABC">>}, {byte, <<0, 1, 2>>}, {digit, <<"99999">>}])).
+
+%%===================================================================
 %%% The texts of this coder
 %%%===================================================================
 
