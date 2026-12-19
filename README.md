@@ -211,8 +211,8 @@ how the separators are folded, what the parity byte of a set counts — follow
 the standard, ISO/IEC 18004, and are named by their clause wherever the
 code says them.
 
-What this coder does, and does not do
--------------------------------------
+What the QR coder does, and does not do
+---------------------------------------
 
 - A set of one symbol is still a set.  With `structured => true` you always
   get the set header, even when the text fits into one symbol: the field of
@@ -247,6 +247,148 @@ What this coder does, and does not do
 - Only `encode/2` is a stable interface.  The other exported names exist for
   the test suite, which checks the plan, the bits and the tables of the
   coder one stage at a time, and they may change without notice.
+
+Settings of the PDF417 code
+---------------------------
+
+A PDF417 symbol is a rectangle of rows and columns of codewords; the
+coder answers with a list of symbols here too, one per symbol of a set.
+
+```erlang
+1> bar_pdf417:encode(<<"Hello, world!">>, #{}).
+[{582,110,<<0,0,0,...>>}]
+```
+
+| setting           | values        | default                              |
+|-------------------|---------------|--------------------------------------|
+| `ecc_level`       | 0..8          | the strongest level the symbol fits  |
+| `rows`            | 3..90         | the smallest that fits               |
+| `columns`         | 1..30         | the smallest that fits               |
+| `row_height`      | modules, 3..100 | 5                                  |
+| `quiet_zone`      | modules, 2..100 | 10                                 |
+| `structured`      | `true`, `false` | `false`                            |
+| `macro_file_name` | binary        | not written                          |
+| `macro_sender`    | binary        | not written                          |
+| `macro_addressee` | binary        | not written                          |
+| `macro_timestamp` | integer       | not written                          |
+| `macro_checksum`  | `true`, `false` | `false`                            |
+
+The size and the protection are settled the way they are for a QR code:
+what you name is kept, what you leave out is chosen for you — the
+strongest error correction the symbol can still carry, and of the
+matrices that hold the data the smallest and the squarer one.  A matrix
+you pinned is never quietly enlarged: when the data does not fit into
+it, the coder says so instead of making the symbol bigger:
+`{too_small_matrix, {Rows, Columns}}` when the matrix is too small for
+the data at all, `{too_much_ecc, {Level, {Rows, Columns}}}` when the
+data would fit but the protection you named does not, and
+`{too_much_data, Count}` when nothing was pinned and the message is
+longer than any single symbol can hold.
+
+`row_height` and `quiet_zone` change the picture, not the code: a row of
+modules is drawn that many times, and the symbol is framed by that many
+modules of the light zone on every side.  The standard asks for ten
+modules of the quiet zone and for a row at least three times as high as
+it is wide.
+
+The message of a PDF417 code
+----------------------------
+
+A PDF417 message is a list of pieces, each piece carried in one of the
+three compaction modes of 5.4.1.1: `text`, `digit` or `byte`.  A bare
+binary is one `auto` piece, whose mode the coder chooses itself and
+switches inside the piece where that pays; `auto` named explicitly means
+the same.
+
+```erlang
+%% digits packed three into a codeword, the latch 902 in front of them
+bar_pdf417:encode([{digit, <<"1234567890">>}], #{}).
+
+%% bytes under an interpretation: the latch 901, the ECI header of 5.5.3
+%% (927 for a number below 1000, 926 and 925 for longer ones), then the
+%% bytes themselves
+bar_pdf417:encode([{byte, 26, <<"a">>}], #{}).
+
+%% text, the four submodes of 5.4.2 with their latches and shifts
+bar_pdf417:encode([{text, <<"Order 42, ship by Dec 31">>}], #{ecc_level => 4}).
+```
+
+A piece may name the interpretation of its bytes — `{byte, Eci, Data}`,
+where `Eci` is a number of the registry, 0..811799.  The coder writes the
+ECI header of table 8 right after the latch of the byte mode; without a
+number the bytes are written without any header, which is what the
+standard asks for and keeps the symbol small.
+
+A set of symbols: Macro PDF417
+------------------------------
+
+A text longer than one symbol carries is divided between the symbols of
+a set: ask for it with `structured => true` and name the matrix — both
+`rows` and `columns`, because every symbol of a set is cut to that one
+matrix.  The coder returns the symbols in their order.
+
+```erlang
+%% several symbols, in the order of the set
+Symbols = bar_pdf417:encode(LongText, #{structured => true,
+                                        rows => 10, columns => 10}),
+[lists:foreach(fun({N, {W,H,B}}) ->
+     png:save("part" ++ integer_to_list(N) ++ ".png", W, H, B, grayscale, 1)
+ end, lists:zip(lists:seq(1, length(Symbols)), Symbols))].
+```
+
+Every symbol of a set carries a control block (5.2.3 d) before its data:
+the marker 928, the index of the segment, the flag of the last segment,
+the identity of the file, and the number of segments the set has.  The
+block of the last symbol is closed by the terminator 922.  A reader that
+has lost one of the symbols sees it from these numbers.
+
+The block may carry more — the optional fields of annex H, each of them
+introduced by the designator 923 and its own designator from table H.1.
+The library writes the ones you name:
+
+| option            | field            | designator |
+|-------------------|------------------|------------|
+| `macro_file_name` | name of the file | 0          |
+| `macro_sender`    | sender           | 3          |
+| `macro_addressee` | addressee        | 4          |
+| `macro_timestamp` | moment of creation | 2        |
+| `macro_checksum`  | CRC-16 of the whole file | 6  |
+
+```erlang
+%% a set whose symbols say what file they belong to and who sent it
+bar_pdf417:encode([{text, <<"Hello, world!">>}],
+                  #{structured => true, rows => 10, columns => 10,
+                    macro_file_name => <<"HELLO.TXT">>,
+                    macro_sender    => <<"CEN BE">>,
+                    macro_checksum  => true}).
+```
+
+The name, the sender and the addressee are written in text mode, the
+timestamp and the checksum as digits.  A set without any of these options
+is encoded exactly as it was before they existed: the fields go between
+the number of segments and the terminator, and there is nothing between
+them when none was asked for.
+
+What the PDF417 coder does, and does not do
+-------------------------------------------
+
+- A PDF417 symbol holds at most 925 codewords of data; the size of the
+  matrix and the level of protection trade against each other, and the
+  coder chooses between them as described above.
+- A set needs both `rows` and `columns`.  The library will not choose
+  them: the size of a symbol says how many symbols the set has, and a
+  set whose parts have different sizes cannot be put back together.
+- The macro fields are written into the control block, but the library
+  does not check them: it does not know whether the sender you named is
+  a real one, and `macro_checksum => true` means "compute the CRC over
+  the data you gave me", not "this file is intact".
+- Not implemented: the generalized interpretation (GLI, 5.5 and annex M),
+  the compact form of 5.12, the composite component of 5.13, and the
+  codeword 921 of the reader initialization.
+- Only `encode/2` is a stable interface.  The other exported names exist
+  for the test suite, which checks the codewords, the row indicators and
+  the control block against the tables of the standard, and they may
+  change without notice.
 
 Other codes have no settings yet.
 
