@@ -91,8 +91,13 @@
           rows => pos_integer(),    % 4.5 d) 1): 3..90 rows,
           columns => pos_integer(), % 4.5 d) 2): 1..30 columns.  Both are
           row_height => pos_integer(), % both are asked for in a set
-          quiet_zone => pos_integer() % 5.8.2, 5.8.3: the height of a row
-        }.                          % and the zone around the symbol
+          quiet_zone => pos_integer(), % 5.8.2, 5.8.3: the height of a row
+          macro_file_name => binary(), % and the zone around the symbol
+          macro_sender => binary(),    % the fields of table H.1, asked
+          macro_addressee => binary(), % for by the caller and written into
+          macro_timestamp => non_neg_integer(), % the control block of a set
+          macro_checksum => boolean()
+        }.
 
 %% A piece of the message and the compaction mode its data is to be carried
 %% in (5.4.1.1): the text mode of 5.4.2, the digit mode of 5.4.4 or the byte
