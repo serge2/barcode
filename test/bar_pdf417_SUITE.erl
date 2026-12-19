@@ -16,14 +16,26 @@
          png_of_the_symbol/1,
          incorrect_text/1,
          incorrect_segment/1,
-         compaction_modes/1]).
+         compaction_modes/1,
+         structured_set/1,
+         macro_block/1,
+         structured_size_required/1,
+         ecc_level_of_the_symbol/1,
+         matrix_and_level_errors/1,
+         invalid_option/1]).
 
 -spec all() -> [atom()].
 all() -> [symbol_shape,
           png_of_the_symbol,
           incorrect_text,
           incorrect_segment,
-          compaction_modes].
+          compaction_modes,
+          structured_set,
+          macro_block,
+          structured_size_required,
+          ecc_level_of_the_symbol,
+          matrix_and_level_errors,
+          invalid_option].
 
 -spec suite() -> [[]].
 suite() -> [].
@@ -54,8 +66,8 @@ end_per_testcase(_Case, _Config) ->
 %% coder, so a change of a module table shows up here as a failure.
 symbol_shape(_Config) ->
     lists:foreach(
-      fun({Text, Width, Height}) ->
-              [Symbol] = bar_pdf417:encode(Text, #{}),
+      fun({Text, Options, Width, Height}) ->
+              [Symbol] = bar_pdf417:encode(Text, Options),
               {ReportedWidth, ReportedHeight, Bitmap} = Symbol,
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width * Height, bit_size(Bitmap))
@@ -66,23 +78,25 @@ symbol_shape(_Config) ->
 %% same shape and writes it into the header of the file.
 png_of_the_symbol(_Config) ->
     lists:foreach(
-      fun({Text, Width, Height}) ->
-              [Symbol] = bar_pdf417:encode(Text, #{}),
+      fun({Text, Options, _Width, _Height}) ->
+              [Symbol] = bar_pdf417:encode(Text, Options),
               {W, H, Bitmap} = Symbol,
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),
               ?assertEqual(<<"IHDR">>, binary:part(Png, 12, 4)),
-              ?assertMatch(<<Width:32, Height:32, 1:8, 0:8>>,
+              ?assertMatch(<<W:32, H:32, 1:8, 0:8>>,
                            binary:part(Png, 16, 10))
       end,
       accepted()).
 
 %% A text the symbology does not take is refused: the coder does not quietly
 %% encode something that looks like the code but says something else.  Here
-%% the text is beyond the capacity of the symbology.
+%% the text is beyond the capacity of the symbology: no matrix of 4.5 d)
+%% holds its data, whatever the level.
 incorrect_text(_Config) ->
-    ?assertException(error, incorrect_text, bar_pdf417:encode(binary:copy(<<"Hello, world!">>, 200), #{})).
+    ?assertException(error, {too_much_data, _},
+                     bar_pdf417:encode(binary:copy(<<"Hello, world!">>, 200), #{})).
 
 %% A segment of data the named mode cannot carry is refused too: the coder
 %% does not quietly slip it into another mode instead.
@@ -120,13 +134,148 @@ compaction_modes(_Config) ->
                  bar_pdf417:segments_to_codewords(
                    [{text, <<"ABC">>}, {byte, <<0, 1, 2>>}, {digit, <<"99999">>}])).
 
+%% A message too big for one symbol comes back as a set of them, and every
+%% symbol of the set is a symbol of its own: the shape it reports matches the
+%% bitmap it carries.
+structured_set(_Config) ->
+    Text = binary:copy(<<"The quick brown fox jumps over the lazy dog. ">>, 120),
+    Symbols = bar_pdf417:encode([{byte, Text}],
+                                 #{structured => true, rows => 30, columns => 30}),
+    ?assert(length(Symbols) > 1),
+    lists:foreach(fun({Width, Height, Bitmap}) ->
+                          ?assertEqual(Width * Height, bit_size(Bitmap))
+                  end,
+                  Symbols),
+    %% Every symbol of the set is cut to the matrix that was asked for, the
+    %% way every symbol of a structured QR set is cut to one version.
+    ?assertEqual(lists:duplicate(12, {599, 170}),
+                 [{Width, Height} || {Width, Height, _} <- Symbols]),
+    %% A message that fits into one symbol still comes back as a set of one.
+    ?assertEqual(1, length(bar_pdf417:encode([<<"Hello">>],
+                                             #{structured => true, rows => 6, columns => 4}))).
+
+%% A set is not built without the matrix it is cut to: both numbers are
+%% asked for, and a number outside the ranges of 4.5 d) is refused.
+structured_size_required(_Config) ->
+    lists:foreach(
+      fun(Options) ->
+              ?assertError({missing_option, _},
+                           bar_pdf417:encode([<<"Hello">>], Options#{structured => true}))
+      end,
+      [#{}, #{rows => 3}, #{columns => 3}]),
+    lists:foreach(
+      fun(Options) ->
+              ?assertError({invalid_option, _, _}, bar_pdf417:encode([<<"Hello">>], Options))
+      end,
+      [#{rows => 2, columns => 3}, #{rows => 91, columns => 3},
+       #{rows => 3, columns => 0}, #{rows => 3, columns => 31}]),
+    %% A matrix too small for the data of the set is said so.
+    ?assertError({too_small_matrix, {3, 3}},
+                 bar_pdf417:encode([{byte, binary:copy(<<"x">>, 100)}],
+                                   #{structured => true, rows => 3, columns => 3})).
+
+%% The level a single symbol is cut at and the matrix that holds it.  Left
+%% free, the level is the strongest the coder can build and the matrix is the
+%% smallest that holds the data at that level; a level the caller pinned is
+%% kept, and the matrix grows with it.
+ecc_level_of_the_symbol(_Config) ->
+    %% "Hello" is 3 codewords of data, the descriptor makes 4 of them.  Level
+    %% 0 costs 2 codewords of correction, so 6 codewords in all, and 3 rows
+    %% of 2 columns is the smallest matrix of 4.5 d) that holds them.
+    ?assertEqual({123, 35}, shape(<<"Hello">>, #{ecc_level => 0})),
+    %% Level 2 costs 8 codewords, so 12 in all: 3 rows of 4 columns.
+    ?assertEqual({157, 35}, shape(<<"Hello">>, #{ecc_level => 2})),
+    %% Level 5 costs 64 codewords, so 68 in all: 4 rows of 17 columns, the
+    %% smallest matrix of that area.
+    ?assertEqual({378, 40}, shape(<<"Hello">>, #{ecc_level => 5})),
+    %% Level 6 costs 128 codewords, so 132 in all: 11 rows of 12 columns.
+    ?assertEqual({293, 75}, shape(<<"Hello">>, #{ecc_level => 6})),
+    %% Level 7 costs 256 codewords, so 260 in all: 13 rows of 20 columns.
+    ?assertEqual({429, 85}, shape(<<"Hello">>, #{ecc_level => 7})),
+    %% Level 8, the strongest of 5.7.1, costs 512 codewords, so 516 in all:
+    %% 43 rows of 12 columns.
+    ?assertEqual({293, 235}, shape(<<"Hello">>, #{ecc_level => 8})),
+    %% With the level left free the same strongest level is taken.
+    ?assertEqual({293, 235}, shape(<<"Hello">>, #{})),
+    %% A pinned matrix is kept as it is, and the level is the strongest that
+    %% fits into it: 4 rows of 3 columns hold 12 codewords, 4 of data and 8
+    %% of correction, which is level 2.
+    ?assertEqual({140, 40}, shape(<<"Hello">>, #{rows => 4, columns => 3})),
+    %% One side pinned leaves the other free: 3 columns hold at most 270
+    %% codewords, so level 8 is out of reach and the strongest level that
+    %% still fits is 7, whose 260 codewords ask for 87 rows.
+    ?assertEqual({140, 455}, shape(<<"Hello">>, #{columns => 3})),
+    ?assertEqual({378, 40}, shape(<<"Hello">>, #{rows => 4})).
+
+%% A matrix that cannot hold the symbol is said out loud, and so is a level
+%% the coder cannot build.
+matrix_and_level_errors(_Config) ->
+    %% The data of 100 bytes does not fit into 9 modules at any level.
+    ?assertError({too_small_matrix, {3, 3}},
+                 bar_pdf417:encode([{byte, binary:copy(<<"x">>, 100)}],
+                                   #{rows => 3, columns => 3})),
+    %% The same matrix is big enough for the data of "Hello" but not for the
+    %% correction of level 3, which costs 16 codewords.
+    ?assertError({too_much_ecc, {3, {3, 3}}},
+                 bar_pdf417:encode(<<"Hello">>,
+                                   #{rows => 3, columns => 3, ecc_level => 3})),
+    %% 4.5 d) 3): a symbol is at most 928 codewords, and 90 rows of 30
+    %% columns are 2700 of them.
+    ?assertError({too_big_matrix, {90, 30}},
+                 bar_pdf417:encode(<<"Hello">>, #{rows => 90, columns => 30})),
+    %% 5.7.1: the levels go up to 8, whose correction costs 512 codewords,
+    %% and a matrix that small cannot hold them.
+    ?assertError({too_much_ecc, {8, {10, 10}}},
+                 bar_pdf417:encode(<<"Hello">>,
+                                   #{rows => 10, columns => 10, ecc_level => 8})),
+    %% A level outside the levels of 5.7.1 is not an option at all.
+    lists:foreach(fun(Level) ->
+                          ?assertError({invalid_option, ecc_level, Level},
+                                       bar_pdf417:encode(<<"Hello">>,
+                                                         #{ecc_level => Level}))
+                  end,
+                  [-1, 9, high]).
+
+%% The control block of a macro symbol, read off the example of H.4: the
+%% marker 928, the index of the segment in the digit mode (the first segment
+%% is 00000, that is 111 and 100), the identity of the file as two codewords
+%% of base 900, the tag 923 with the designator 1 of the number of segments
+%% and that number in the digit mode again.  The block of the last symbol of
+%% the set closes with the terminator 922.
+macro_block(_Config) ->
+    ?assertEqual([928, 111, 100, 17, 53, 923, 1, 111, 104],
+                 bar_pdf417:macro_control_block(0, 4, false, [17, 53])),
+    ?assertEqual([928, 111, 103, 17, 53, 923, 1, 111, 104, 922],
+                 bar_pdf417:macro_control_block(3, 4, true, [17, 53])).
+
+%% An option the coder does not know, or a value it does not take, is said
+%% out loud instead of being passed over.
+invalid_option(_Config) ->
+    lists:foreach(fun(Options) ->
+                          ?assertError({invalid_option, _, _},
+                                       bar_pdf417:encode([<<"Hello">>], Options))
+                  end,
+                  [#{structured => yes}, #{quiet_zone_size => 4}]).
+
 %%===================================================================
 %%% The texts of this coder
 %%%===================================================================
 
-%% {Text, Width, Height}.
-%% "Hello" takes 3 columns: 10 quiet + 17 start + (3 + 2) * 17 + 18 stop +
-%% 10 quiet = 140 modules wide.  Its 4 rows of 5 modules stand between two
-%% quiet zones of 10 modules each (5.8.3), which makes 4 * 5 + 2 * 10 = 40.
+%% {Text, Options, Width, Height}.
+%% The width of a symbol of C columns is 10 quiet + 17 start + (C + 2) * 17
+%% codewords of the row + 18 stop + 10 quiet modules, its height is 5 modules
+%% per row between two quiet zones of 10 modules each (5.8.3).
+%% "Hello" is 3 codewords of data, and with the level pinned at 2 the symbol
+%% holds 8 codewords of correction: 12 codewords in all, which 3 rows of 4
+%% columns hold.
 accepted() ->
-    [{<<"Hello">>, 140, 40}].
+    [{<<"Hello">>, #{ecc_level => 2}, 157, 35},
+     %% With nothing pinned the strongest level is taken, and level 8 costs
+     %% 512 codewords: 43 rows of 12 columns are the smallest matrix for the
+     %% 516 of them.
+     {<<"Hello">>, #{}, 293, 235}].
+
+%% The size of the symbol the coder reports, in modules.
+shape(Text, Options) ->
+    [{Width, Height, _} | _] = bar_pdf417:encode(Text, Options),
+    {Width, Height}.

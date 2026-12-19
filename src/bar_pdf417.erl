@@ -11,7 +11,8 @@
 %                                           - yes
 % Choosing the compaction mode over the text it is given
 %                                           - yes
-% Error correction, levels 0 to 5 (5.7.1), the level chosen by the coder
+% Error correction, levels 0 to 8 (5.7.1), the level asked for by the caller
+%   or the strongest one that fits                                - yes
 % The matrix, the symbol length descriptor and the padding codewords
 %   (5.9.2)                                 - yes
 % The clusters, the row indicators, the start and the stop signs
@@ -20,15 +21,13 @@
 %                                           - yes, fixed
 %
 % What the coder does not do:
-% Error correction levels 6, 7 and 8 (5.7.1)
-%                                           - no, the coefficients of the
-%                                             generator polynomials stop at
-%                                             level 5
-% Macro PDF417, which is the structured append of PDF417 (5.13): the macro
-%   descriptor, the optional fields and the terminator, the codewords 928,
-%   923 and 922.  A message is always carried by one symbol, and a message
-%   that does not fit is refused instead of being divided
-%                                           - no
+% Macro PDF417, the structured append of PDF417 (5.13): the message is
+%   divided between the symbols of a set when one symbol cannot carry it,
+%   every symbol carries its control block of 5.2.3 d) with the marker 928,
+%   the index of the segment, the identity of the file, the field of the
+%   number of segments (923) and, in the last symbol, the terminator 922.
+%   Asked for by the option `structured`
+%                                           - yes, the segment count only
 % ECI, the extended channel interpretation (5.5): the codewords 925, 926 and
 %   927 are never emitted, so the bytes of the byte mode keep the default
 %   interpretation of Annex B (ECI 3)      - no
@@ -42,28 +41,47 @@
 %                                           - no
 % The reserved codewords 903..912, 914..917 and 919 (table 3)
 %                                           - no
-% Anything the caller may want to set: the error correction level, the number
-%   of rows and columns, the aspect ratio, the quiet zone (5.8, 5.9).  The
-%   second argument of encode/2 is ignored
+% The matrix of the symbols of a set, `rows` and `columns` (4.5 d) 1) and 2),
+%   required together when `structured` is on, every symbol of the set being
+%   cut to that one matrix
+%                                           - yes
+% The matrix of a single symbol and its error correction level (4.5 d), 5.7):
+%   `rows` and `columns` pin the matrix, and either of them left out leaves
+%   the other one free; the level is the one that was asked for, or the
+%   strongest that fits when it was not
+%                                           - yes
+% Anything else the caller may want to set: the aspect ratio, the quiet zone
+%   (5.8)
 %                                           - no
 % Segments of the message: the request is a list of pieces, every piece either
 %   a binary the coder compacts as it sees fit or a pair of a mode and its
 %   data, the modes of 5.4.1.1 being text, digit and byte
 %                                           - yes
 %
-% The contract follows the one of bar_qrcode: encode/2 takes the list of
-% segments and an options map, and reports a list of symbols, one per symbol
-% of a structured message.  The options the QR coder offers (the level, the
-% size, the quiet zone, the format, the interpretation) are still to be added.
+% The contract: encode/2 takes the list of segments and an options map, and
+% reports a list of symbols, one per symbol of a set.  Of the options,
+% `structured`, the error correction level and the pinned size of the symbol
+% are here; the quiet zone, the format and the interpretation are still to be
+% added.
 
 -export([
          encode/2,
          %% The stage of the segments is exported only for the test suite,
          %% which checks the codewords against the tables of the standard.
-         segments_to_codewords/1
+         segments_to_codewords/1,
+         macro_control_block/4
         ]).
 
--type options() :: #{}. % No options supported
+%% The error correction level of 5.7.1: the levels 0..8, the strongest one
+%% the symbol can still carry when the caller did not name one.
+-type ecc_level() :: 0..8.
+
+-type options() :: #{
+          structured => boolean(),  % 5.13 Macro PDF417, the default is false
+          ecc_level => ecc_level(), % 5.7.1: the default is the strongest
+          rows => pos_integer(),    % 4.5 d) 1): 3..90 rows,
+          columns => pos_integer()  % 4.5 d) 2): 1..30 columns.  Both are
+        }.                          % both are asked for in a set
 
 %% A piece of the message and the compaction mode its data is to be carried
 %% in (5.4.1.1): the text mode of 5.4.2, the digit mode of 5.4.4 or the byte
@@ -75,6 +93,14 @@
 %% A symbol the coder reports: the size of the bitmap in modules and the
 %% modules themselves, the dark module being 1.
 -type symbol() :: {pos_integer(), pos_integer(), bitstring()}.
+
+%% The matrix and the error correction level one symbol is cut to: the
+%% numbers of 4.5 d) and of 5.7.1 the plan settled on, and the padding
+%% codewords that fill what is left of the matrix (5.9.2).
+-type plan() :: #{rows => pos_integer(),
+                  columns => pos_integer(),
+                  ecc_level => ecc_level(),
+                  pads => non_neg_integer()}.
 
 -define(SCHEMA,
         {
@@ -1040,7 +1066,66 @@
          {539, 422, 006, 093, 862, 771, 453, 106, 610, 287, 107, 505, 733, 877, 381, 612,
           723, 476, 462, 172, 430, 609, 858, 822, 543, 376, 511, 400, 672, 762, 283, 184,
           440, 035, 519, 031, 460, 594, 225, 535, 517, 352, 605, 158, 651, 201, 488, 502,
-          648, 733, 717, 083, 404, 097, 280, 771, 840, 629, 004, 381, 843, 623, 264, 543}
+          648, 733, 717, 083, 404, 097, 280, 771, 840, 629, 004, 381, 843, 623, 264, 543},
+         %% Level 6
+         {521, 310, 864, 547, 858, 580, 296, 379, 053, 779, 897, 444, 400, 925, 749, 415,
+          822, 093, 217, 208, 928, 244, 583, 620, 246, 148, 447, 631, 292, 908, 490, 704,
+          516, 258, 457, 907, 594, 723, 674, 292, 272, 096, 684, 432, 686, 606, 860, 569,
+          193, 219, 129, 186, 236, 287, 192, 775, 278, 173, 040, 379, 712, 463, 646, 776,
+          171, 491, 297, 763, 156, 732, 095, 270, 447, 090, 507, 048, 228, 821, 808, 898,
+          784, 663, 627, 378, 382, 262, 380, 602, 754, 336, 089, 614, 087, 432, 670, 616,
+          157, 374, 242, 726, 600, 269, 375, 898, 845, 454, 354, 130, 814, 587, 804, 034,
+          211, 330, 539, 297, 827, 865, 037, 517, 834, 315, 550, 086, 801, 004, 108, 539},
+         %% Level 7
+         {524, 894, 075, 766, 882, 857, 074, 204, 082, 586, 708, 250, 905, 786, 138, 720,
+          858, 194, 311, 913, 275, 190, 375, 850, 438, 733, 194, 280, 201, 280, 828, 757,
+          710, 814, 919, 089, 068, 569, 011, 204, 796, 605, 540, 913, 801, 700, 799, 137,
+          439, 418, 592, 668, 353, 859, 370, 694, 325, 240, 216, 257, 284, 549, 209, 884,
+          315, 070, 329, 793, 490, 274, 877, 162, 749, 812, 684, 461, 334, 376, 849, 521,
+          307, 291, 803, 712, 019, 358, 399, 908, 103, 511, 051, 008, 517, 225, 289, 470,
+          637, 731, 066, 255, 917, 269, 463, 830, 730, 433, 848, 585, 136, 538, 906, 090,
+          002, 290, 743, 199, 655, 903, 329, 049, 802, 580, 355, 588, 188, 462, 010, 134,
+          628, 320, 479, 130, 739, 071, 263, 318, 374, 601, 192, 605, 142, 673, 687, 234,
+          722, 384, 177, 752, 607, 640, 455, 193, 689, 707, 805, 641, 048, 060, 732, 621,
+          895, 544, 261, 852, 655, 309, 697, 755, 756, 060, 231, 773, 434, 421, 726, 528,
+          503, 118, 049, 795, 032, 144, 500, 238, 836, 394, 280, 566, 319, 009, 647, 550,
+          073, 914, 342, 126, 032, 681, 331, 792, 620, 060, 609, 441, 180, 791, 893, 754,
+          605, 383, 228, 749, 760, 213, 054, 297, 134, 054, 834, 299, 922, 191, 910, 532,
+          609, 829, 189, 020, 167, 029, 872, 449, 083, 402, 041, 656, 505, 579, 481, 173,
+          404, 251, 688, 095, 497, 555, 642, 543, 307, 159, 924, 558, 648, 055, 497, 010},
+         %% Level 8
+         {352, 077, 373, 504, 035, 599, 428, 207, 409, 574, 118, 498, 285, 380, 350, 492,
+          197, 265, 920, 155, 914, 299, 229, 643, 294, 871, 306, 088, 087, 193, 352, 781,
+          846, 075, 327, 520, 435, 543, 203, 666, 249, 346, 781, 621, 640, 268, 794, 534,
+          539, 781, 408, 390, 644, 102, 476, 499, 290, 632, 545, 037, 858, 916, 552, 041,
+          542, 289, 122, 272, 383, 800, 485, 098, 752, 472, 761, 107, 784, 860, 658, 741,
+          290, 204, 681, 407, 855, 085, 099, 062, 482, 180, 020, 297, 451, 593, 913, 142,
+          808, 684, 287, 536, 561, 076, 653, 899, 729, 567, 744, 390, 513, 192, 516, 258,
+          240, 518, 794, 395, 768, 848, 051, 610, 384, 168, 190, 826, 328, 596, 786, 303,
+          570, 381, 415, 641, 156, 237, 151, 429, 531, 207, 676, 710, 089, 168, 304, 402,
+          040, 708, 575, 162, 864, 229, 065, 861, 841, 512, 164, 477, 221, 092, 358, 785,
+          288, 357, 850, 836, 827, 736, 707, 094, 008, 494, 114, 521, 002, 499, 851, 543,
+          152, 729, 771, 095, 248, 361, 578, 323, 856, 797, 289, 051, 684, 466, 533, 820,
+          669, 045, 902, 452, 167, 342, 244, 173, 035, 463, 651, 051, 699, 591, 452, 578,
+          037, 124, 298, 332, 552, 043, 427, 119, 662, 777, 475, 850, 764, 364, 578, 911,
+          283, 711, 472, 420, 245, 288, 594, 394, 511, 327, 589, 777, 699, 688, 043, 408,
+          842, 383, 721, 521, 560, 644, 714, 559, 062, 145, 873, 663, 713, 159, 672, 729,
+          624, 059, 193, 417, 158, 209, 563, 564, 343, 693, 109, 608, 563, 365, 181, 772,
+          677, 310, 248, 353, 708, 410, 579, 870, 617, 841, 632, 860, 289, 536, 035, 777,
+          618, 586, 424, 833, 077, 597, 346, 269, 757, 632, 695, 751, 331, 247, 184, 045,
+          787, 680, 018, 066, 407, 369, 054, 492, 228, 613, 830, 922, 437, 519, 644, 905,
+          789, 420, 305, 441, 207, 300, 892, 827, 141, 537, 381, 662, 513, 056, 252, 341,
+          242, 797, 838, 837, 720, 224, 307, 631, 061, 087, 560, 310, 756, 665, 397, 808,
+          851, 309, 473, 795, 378, 031, 647, 915, 459, 806, 590, 731, 425, 216, 548, 249,
+          321, 881, 699, 535, 673, 782, 210, 815, 905, 303, 843, 922, 281, 073, 469, 791,
+          660, 162, 498, 308, 155, 422, 907, 817, 187, 062, 016, 425, 535, 336, 286, 437,
+          375, 273, 610, 296, 183, 923, 116, 667, 751, 353, 062, 366, 691, 379, 687, 842,
+          037, 357, 720, 742, 330, 005, 039, 923, 311, 424, 242, 749, 321, 054, 669, 316,
+          342, 299, 534, 105, 667, 488, 640, 672, 576, 540, 316, 486, 721, 610, 046, 656,
+          447, 171, 616, 464, 190, 531, 297, 321, 762, 752, 533, 175, 134, 014, 381, 433,
+          717, 045, 111, 020, 596, 284, 736, 138, 646, 411, 877, 669, 141, 919, 045, 780,
+          407, 164, 332, 899, 165, 726, 600, 325, 498, 655, 357, 752, 768, 223, 849, 647,
+          063, 310, 863, 251, 366, 304, 282, 738, 675, 410, 389, 244, 031, 121, 303, 263}
         }).
 
 -define(CHARSET_TEXT,
@@ -1141,8 +1226,23 @@
 -define(MIN_ROWS, 3).
 -define(MAX_ROWS, 90).
 -define(MAX_COLS, 30).
+% The functional codewords of Macro PDF417 (table 3, 5.13): the marker that
+% opens the control block, the tag of an optional field, the terminator of the
+% block of the last segment, and the designator of the field of the number of
+% segments (table H.1).  H.2.1: the index of a segment is five digits wide.
+-define(MACRO_MARKER, 928).
+-define(MACRO_OPTIONAL_TAG, 923).
+-define(MACRO_TERMINATOR, 922).
+-define(MACRO_FIELD_SEGMENTS, 1).
+-define(MACRO_MAX_SEGMENTS, 99999).
+
 -define(MAX_CODEWORDS, 928).
 -define(MAX_DATA_CODEWORDS, 925).
+
+% The error correction levels of 5.7.1 go from 0 to 8, and the generator
+% polynomials of ?ECC_POLINOMS cover all of them: level L costs 2^(L+1)
+% correction codewords, 512 of them at the strongest level 8.
+-define(MAX_ECC_LEVEL, 8).
 
 % Row height Y = 5X satisfies 5.8.2 (Y >= 3X).
 -define(ROW_HEIGHT, 5).
@@ -1153,41 +1253,305 @@
 
 -define(DEFAULT_OPTS,
         #{
-          quiet => true
+          structured => false,
+          ecc_level => undefined,
+          rows => undefined,
+          columns => undefined
          }).
 
 -spec encode([segment()] | binary(), options()) -> [symbol()] | no_return().
 encode(Text, Options) when is_binary(Text) ->
     % A bare binary is the whole message left to the coder: one auto segment.
     encode([Text], Options);
-encode(Segments, _Options) when is_list(Segments) ->
-%    Options = maps:merge(?DEFAULT_OPTS, InOpts),
+encode(Segments, Options) when is_list(Segments) ->
+    Parsed = parse_options(Options),
     Codewords = segments_to_codewords(Segments),
-    RawSize = length(Codewords),
-    % 5.6: the data codewords subsequence is the symbol length descriptor,
-    % the data codewords and the padding codewords.  4.5 allows at most 925
-    % data codewords, so even the descriptor alone must leave room for them.
-    RawSize + 1 =< ?MAX_DATA_CODEWORDS orelse error(incorrect_text),
-    Size = RawSize + 1,
-    EccLevel = choose_ecc_level(Size),
-    EccSize = ecc_size(EccLevel),
-    {ColsNum, RowsNum, PadsNum} = choose_matrix_size(Size + EccSize, EccSize),
+    case maps:get(structured, Parsed) of
+        false ->
+            [symbol(Codewords, [], plan(length(Codewords), 0, Parsed))];
+        true ->
+            macro_symbols(Segments, Parsed)
+    end.
+
+
+%% The only place that reads the options.  A wrong or unknown key is an error,
+%% never a silent default: an unnoticed typo would make another symbol than
+%% the caller asked for.
+-spec parse_options(options()) -> options() | no_return().
+parse_options(Options) ->
+    maps:fold(fun check_option/3, ?DEFAULT_OPTS, Options).
+
+check_option(structured, Value, Acc) when Value =:= true; Value =:= false ->
+    Acc#{structured => Value};
+check_option(ecc_level, Value, Acc) when is_integer(Value), Value >= 0,
+                                         Value =< ?MAX_ECC_LEVEL ->
+    Acc#{ecc_level => Value};
+check_option(rows, Value, Acc) when is_integer(Value), Value >= ?MIN_ROWS,
+                                    Value =< ?MAX_ROWS ->
+    Acc#{rows => Value};
+check_option(columns, Value, Acc) when is_integer(Value), Value >= 1,
+                                       Value =< ?MAX_COLS ->
+    Acc#{columns => Value};
+check_option(Key, Value, _Acc) ->
+    error({invalid_option, Key, Value}).
+
+
+%% The matrix both numbers of which the caller has pinned.  4.5 d) leaves the
+%% number of rows and of columns free inside their ranges, but the symbols of
+%% a Macro PDF417 set reach the scanner one by one, so the whole set is cut to
+%% one matrix and both numbers are asked for.
+-spec set_size(options()) -> {pos_integer(), pos_integer()} | no_return().
+set_size(Options) ->
+    case {maps:get(rows, Options, undefined), maps:get(columns, Options, undefined)} of
+        {undefined, _} -> error({missing_option, rows});
+        {_, undefined} -> error({missing_option, columns});
+        {Rows, Columns} -> {Rows, Columns}
+    end.
+
+
+%% The matrix and the error correction level of one symbol: what the caller
+%% pinned, and what the coder settled on where he left it free.  The level is
+%% the one that was asked for, or the strongest of 5.7.1 the symbol can still
+%% carry; the matrix is the smallest the data fits into at that level, and of
+%% two matrices of the same number of modules the squarer one.  A matrix the
+%% caller pinned is never replaced: too small for the data and the correction,
+%% it is said out loud instead.
+-spec plan(non_neg_integer(), non_neg_integer(), options()) -> plan() | no_return().
+plan(DataSize, ControlSize, Options) ->
+    Candidates = [{-Level, Area, RowsNum + ColsNum, RowsNum, ColsNum, Level}
+                  || RowsNum <- rows_to_try(maps:get(rows, Options, undefined)),
+                     ColsNum <- columns_to_try(maps:get(columns, Options, undefined)),
+                     Level <- levels_to_try(maps:get(ecc_level, Options, undefined)),
+                     Area <- [RowsNum * ColsNum],
+                     fits(Area, DataSize, ControlSize, Level)],
+    case lists:sort(Candidates) of
+        [{_, Area, _, RowsNum, ColsNum, Level} | _] ->
+            #{rows => RowsNum,
+              columns => ColsNum,
+              ecc_level => Level,
+              pads => Area - DataSize - ControlSize - 1 - ecc_size(Level)};
+        [] ->
+            error(no_matrix(DataSize, ControlSize, Options))
+    end.
+
+
+%% The matrices the search walks over: the whole range of 4.5 d) where the
+%% caller left the side free, his number where he pinned it.
+rows_to_try(undefined) -> lists:seq(?MIN_ROWS, ?MAX_ROWS);
+rows_to_try(RowsNum) -> [RowsNum].
+
+columns_to_try(undefined) -> lists:seq(1, ?MAX_COLS);
+columns_to_try(ColsNum) -> [ColsNum].
+
+
+%% The levels the search walks over, the strongest first, so that a level the
+%% caller did not name becomes the best one the symbol can still carry.
+levels_to_try(undefined) -> lists:seq(?MAX_ECC_LEVEL, 0, -1);
+levels_to_try(Level) -> [Level].
+
+
+%% Does a matrix of this area hold the data, the control block of a set, the
+%% length descriptor and the correction of this level — and is the symbol
+%% legal at all?  4.5 d) 3) caps a symbol at 928 codewords, 4.5 d) 4) the data
+%% codewords, the descriptor and the padding included, at 925.
+-spec fits(pos_integer(), non_neg_integer(), non_neg_integer(), ecc_level()) ->
+    boolean().
+fits(Area, DataSize, ControlSize, Level) ->
+    Correction = ecc_size(Level),
+    DataSize + ControlSize + 1 + Correction =< Area
+        andalso Area =< ?MAX_CODEWORDS
+        andalso Area - Correction =< ?MAX_DATA_CODEWORDS.
+
+
+%% Why the search over the matrices found nothing at all.  A matrix the caller
+%% pinned is either bigger than a symbol of 4.5 d) 3) may be or too small for
+%% what it must carry, and the correction is named as the reason only when the
+%% data alone would have fitted into that matrix.  With nothing pinned, the
+%% message is simply longer than a symbol can hold.
+-spec no_matrix(non_neg_integer(), non_neg_integer(), options()) -> tuple().
+no_matrix(DataSize, ControlSize, Options) ->
+    case {maps:get(rows, Options, undefined),
+          maps:get(columns, Options, undefined),
+          maps:get(ecc_level, Options, undefined)} of
+        {Rows, ColsNum, _} when Rows =/= undefined, ColsNum =/= undefined,
+                                Rows * ColsNum > ?MAX_CODEWORDS ->
+            {too_big_matrix, {Rows, ColsNum}};
+        {Rows, ColsNum, Level} when Rows =/= undefined, ColsNum =/= undefined ->
+            case fits(Rows * ColsNum, DataSize, ControlSize, 0) of
+                false ->
+                    {too_small_matrix, {Rows, ColsNum}};
+                true when Level =/= undefined ->
+                    {too_much_ecc, {Level, {Rows, ColsNum}}};
+                true ->
+                    {too_small_matrix, {Rows, ColsNum}}
+            end;
+        _ ->
+            {too_much_data, DataSize + ControlSize + 1}
+    end.
+
+
+%% One symbol out of the data codewords it carries, in the matrix and at the
+%% level the plan settled on: the length descriptor in front of the data, the
+%% padding that fills the matrix, the macro control block of a set after it
+%% and the correction codewords behind them all (5.6, 5.7.1, 5.9.2).
+-spec symbol([0..928], [0..928], plan()) -> symbol().
+symbol(Codewords, Control, #{rows := RowsNum, columns := ColsNum,
+                             ecc_level := EccLevel, pads := PadsNum}) ->
     Pads = lists:duplicate(PadsNum, ?CODEWORD_PAD),
     % 5.2.3 a) and 5.6: the symbol length descriptor carries the total number
     % of data codewords, the padding codewords included, so it can only be
-    % filled in once the matrix and the number of pads are known.
-    SymbolLength = Size + PadsNum,
-    DataAndPad = [SymbolLength | Codewords] ++ Pads,
+    % filled in once the matrix and the number of pads are known.  5.2.3 d):
+    % the macro control block, when there is one, stands after the padding
+    % and before the error correction, and is not a data codeword.
+    SymbolLength = length(Codewords) + 1 + PadsNum,
+    DataAndPad = [SymbolLength | Codewords] ++ Pads ++ Control,
     EccCodewords = calc_ecc(DataAndPad, EccLevel),
     FullCodewords = DataAndPad ++ EccCodewords,
     BitmapList = encode_codewords(ColsNum, RowsNum, EccLevel, FullCodewords),
     Width = bit_size(hd(BitmapList)),
     Height = length(BitmapList),
-    % 5.13: a message too long for one symbol is to be divided between the
-    % symbols of a Macro PDF417 block, so the coder reports a list of symbols
-    % already; the block itself is not built yet, and the list holds the one
-    % symbol the message is carried by.
-    [{Width, Height, list_to_bitstring(BitmapList)}].
+    {Width, Height, list_to_bitstring(BitmapList)}.
+
+%% 5.13, H.2: the message is divided between the symbols of a Macro PDF417
+%% set, and every symbol carries a macro control block of its own.  H.3: the
+%% reach of a mode latch ends with the symbol it started in, so the message is
+%% divided by its segments and not by the codewords they turn into — every
+%% symbol encodes its share from the state a symbol begins with and opens the
+%% mode its first segment asks for.  The segments of the set are numbered from
+%% 0, and only the last one closes its block with the terminator 922 (H.2.4).
+-spec macro_symbols([segment()], options()) -> [symbol()] | no_return().
+macro_symbols(Segments, Options) ->
+    {Rows, Columns} = set_size(Options),
+    FileId = file_id(segments_to_codewords(Segments)),
+    % The capacity is taken with the widest control block of the set, the one
+    % of the last symbol, so that no symbol of the set overflows.
+    ControlSize = length(macro_control_block(0, 1, true, FileId)),
+    #{ecc_level := Level} = plan(0, ControlSize, Options),
+    Capacity = Rows * Columns - 1 - ControlSize - ecc_size(Level),
+    true = Capacity > 0 orelse error({too_small_matrix, {Rows, Columns}}),
+    Groups = pack_pieces(sized_pieces(Segments, Capacity), Capacity),
+    Count = length(Groups),
+    if Count > ?MACRO_MAX_SEGMENTS ->
+            % H.2.1: the index of a segment is five digits wide, and no set
+            % can hold more symbols than that.
+            error({too_many_symbols, Count});
+       true ->
+            [begin
+                 Codewords = segments_to_codewords(Group),
+                 Block = macro_control_block(Index, Count, Index =:= Count - 1, FileId),
+                 symbol(Codewords, Block, plan(length(Codewords), length(Block), Options))
+             end
+             || {Index, Group} <- lists:zip(lists:seq(0, Count - 1), Groups)]
+    end.
+
+
+%% Every piece of the message with the number of codewords it costs a symbol
+%% that carries it alone.  A segment that does not fit into one symbol is cut
+%% into pieces of its own data: every mode carries its data as characters or
+%% bytes, so a cut between two of them is a cut each symbol reads on its own.
+-spec sized_pieces([segment()], pos_integer()) -> [{segment(), pos_integer()}].
+sized_pieces(Segments, Capacity) ->
+    lists:flatmap(fun(Segment) -> piece_of(Segment, Capacity) end, Segments).
+
+piece_of(Segment, Capacity) ->
+    Size = length(segments_to_codewords([Segment])),
+    if Size =< Capacity ->
+           [{Segment, Size}];
+       true ->
+           sized_pieces(cut_segment(Segment, ceil(Size / Capacity)), Capacity)
+    end.
+
+cut_segment({Mode, Data}, Parts) ->
+    [{Mode, Piece} || Piece <- cut_data(Data, Parts)];
+cut_segment(Data, Parts) when is_binary(Data) ->
+    cut_data(Data, Parts).
+
+cut_data(Data, Parts) ->
+    Chars = binary_to_list(Data),
+    Sizes = even_sizes(length(Chars), Parts),
+    [list_to_binary(Piece) || Piece <- take_pieces(Chars, Sizes, [])].
+
+
+%% The sizes of the pieces of one cut, as even as they can be.
+even_sizes(Total, Parts) ->
+    Small = Total div Parts,
+    Big = Total - Parts * Small,      % so many pieces take one byte more
+    lists:duplicate(Big, Small + 1) ++ lists:duplicate(Parts - Big, Small).
+
+take_pieces(_Data, [], Acc) ->
+    lists:reverse(Acc);
+take_pieces(Data, [Size | Rest], Acc) ->
+    {Piece, Left} = lists:split(Size, Data),
+    take_pieces(Left, Rest, [Piece | Acc]).
+
+
+%% The pieces grouped into what one symbol carries.  The pieces are counted
+%% by what each of them costs on its own; the codewords of a whole symbol are
+%% never more than that, since the segments it shares a symbol with can only
+%% save it a latch of the mode they are already in.
+-spec pack_pieces([{segment(), pos_integer()}], pos_integer()) -> [[segment()]].
+pack_pieces(Sized, Capacity) ->
+    Groups = lists:foldl(
+               fun({Piece, Size}, [{Used, Current} | Rest]) when Size + Used =< Capacity ->
+                       [{Used + Size, [Piece | Current]} | Rest];
+                  ({Piece, Size}, Acc) ->
+                       [{Size, [Piece]} | Acc]
+               end, [], Sized),
+    [lists:reverse(Current) || {_Used, Current} <- lists:reverse(Groups)].
+
+
+
+%% The control block of one symbol of the set (H.2): the macro marker 928, the
+%% index of the segment in the digit mode, the identity of the file as base
+%% 900 codewords, and the optional field of the number of segments, which
+%% H.2.3 asks to repeat in every segment once it is used at all.  5.13.1 and
+%% H.3: the marker ends whatever compaction the data was in, and every field
+%% starts in the compaction table H.1 implies for it, so no latch codeword
+%% opens the digit mode here.
+-spec macro_control_block(0..99998, 1..99999, boolean(), [0..899]) -> [0..928].
+macro_control_block(Index, Count, Last, FileId) ->
+    Terminator = case Last of
+                     true -> [?MACRO_TERMINATOR];   % H.2.4: 922 closes the last block
+                     false -> []
+                 end,
+    [?MACRO_MARKER] ++
+        digits_values(padded(Index, 5)) ++ FileId ++
+        [?MACRO_OPTIONAL_TAG, ?MACRO_FIELD_SEGMENTS] ++ digits_values(padded(Count, 5)) ++
+        Terminator.
+
+
+%% The identity every symbol of one set carries (H.2.2): codewords of 0..899
+%% read as the digits of a number of base 900.  Two of them tell one set of
+%% symbols from another; the value is the CRC-16 of the data of the whole
+%% message, so the same message always makes the same set.
+-spec file_id([0..928]) -> [0..899].
+file_id(Codewords) ->
+    % The codewords are fed two bytes at a time, a codeword being wider than
+    % a byte.
+    Crc = lists:foldl(fun crc16_word/2, 16#FFFF, Codewords),
+    [Crc div 900, Crc rem 900].
+
+
+%% H.2.3: the fields of a fixed width are written as their decimal digits,
+%% zero-filled to the width the standard names.
+padded(Number, Width) ->
+    Digits = integer_to_list(Number),
+    lists:duplicate(Width - length(Digits), $0) ++ Digits.
+
+
+%% CRC-16 with the polynomial of H.2.3, x^16 + x^12 + x^5 + 1 (0x1021), the
+%% check the optional field of the same name carries.
+-spec crc16_word(0..928, 0..65535) -> 0..65535.
+crc16_word(Word, Crc) ->
+    crc16_byte(crc16_byte(Crc, Word bsr 8), Word band 16#FF).
+
+crc16_byte(Crc, Byte) ->
+    lists:foldl(fun(_, Acc) ->
+                        case Acc band 16#8000 of
+                            0 -> (Acc bsl 1) band 16#FFFF;
+                            _ -> ((Acc bsl 1) bxor 16#1021) band 16#FFFF
+                        end
+                end, Crc bxor (Byte bsl 8), lists:seq(1, 8)).
 
 
 %% The data codewords of the message: every segment is encoded in the
@@ -1528,7 +1892,7 @@ gen(1, Width) -> <<255:Width>>.
 ecc_size(Level) -> 1 bsl (Level + 1).
 
 
--spec calc_ecc(Codewords :: [0..928], Level :: 0..5) -> EccCodewords :: [0..928].
+-spec calc_ecc(Codewords :: [0..928], Level :: 0..8) -> EccCodewords :: [0..928].
 calc_ecc(Codewords, Level) ->
     EccSize = ecc_size(Level),
     EInit = list_to_tuple(lists:duplicate(EccSize, 0)),
@@ -1553,40 +1917,6 @@ calc_ecc(Codewords, Level) ->
     R.
 
 
-choose_ecc_level(Size) ->
-    if Size =< 40 -> 2;
-       Size =< 160 -> 3;
-       Size =< 320 -> 4;
-       Size =< 864 -> 5;
-       Size >= 925 -> 0;
-       Size >= 921 -> 1;
-       Size >= 913 -> 2;
-       Size >= 897 -> 3;
-       Size >= 865 -> 4
-       % Also some additional info:
-       % if Size >= 865 then MaxLevel = 4
-       % if Size >= 801 then MaxLevel = 5
-       % if Size >= 673 then MaxLevel = 6
-       % if Size >= 417 then MaxLevel = 7
-    end.
-
-
-% TODO: optimizaton
-% 4.5 / 5.2.1: the matrix holds 3..90 rows of 1..30 columns and the whole
-% symbol holds at most 928 codewords.  MinSize is the number of data codewords
-% (the symbol length descriptor included) plus the error correction codewords;
-% the padding codewords fill the rest of the matrix, and they must not push the
-% number of data codewords above 925 (5.6).
-choose_matrix_size(MinSize, EccSize) ->
-    MaxSize = min(?MAX_CODEWORDS, ?MAX_DATA_CODEWORDS + EccSize),
-    Variants = [{X + Y, X, Y, X * Y - MinSize} ||
-                X <- lists:seq(1, ?MAX_COLS),
-                Y <- lists:seq(?MIN_ROWS, ?MAX_ROWS),
-                X * Y >= MinSize, X * Y =< MaxSize],
-    case lists:sort(Variants) of
-        [] -> error(incorrect_text);
-        [{_, Cols, Rows, Pads} | _] -> {Cols, Rows, Pads}
-    end.
 
 
 -spec translate(ClusterNum :: 0..2, Value :: non_neg_integer()) -> Schema :: non_neg_integer().
