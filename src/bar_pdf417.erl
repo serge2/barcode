@@ -70,7 +70,10 @@
          %% The stage of the segments is exported only for the test suite,
          %% which checks the codewords against the tables of the standard.
          segments_to_codewords/1,
-         macro_control_block/4
+         macro_control_block/4,
+         %% The row indicators are exported only for the test suite, which
+         %% checks them against the formulas of 5.11.3.
+         add_row_indicators/6
         ]).
 
 %% The error correction level of 5.7.1: the levels 0..8, the strongest one
@@ -103,6 +106,9 @@
                   ecc_level => ecc_level(),
                   pads => non_neg_integer()}.
 
+%% The sequences of bars and spaces of the 929 codewords of the three
+%% clusters, the table A.1 of Annex A: every row is the codeword value with
+%% its patterns for the clusters 0, 3 and 6.
 -define(SCHEMA,
         {
          {31111136, 51111125, 21111155}, %    0
@@ -1050,6 +1056,9 @@
          {21514112, 12621221, 33611111}  %  928
         }).
 
+%% The generator polynomials of 5.7.2, the coefficients of Annex F (the
+%% tables F.1..F.9, one per level) listed a0..a(k-1); the level costs 2^(L+1)
+%% codewords of correction, the number table 9 of 5.7.1 gives.
 -define(ECC_POLINOMS,
         {
          % Level 0
@@ -1176,9 +1185,14 @@
 % ps - shift (1 char) to the Punctuation subset
 
 
+% The start and the stop sign of a row, 5.3.2 and table 1: the sequence of
+% bars and spaces of the fifteen modules that open and close every row.
 -define(START_SCHEMA, 81111113).
 -define(STOP_SCHEMA, 711311121).
 
+% The coder's own names of the compaction modes of 5.4.1 and of the text
+% submodes of 5.4.2.1; the numbers are internal, the codewords that select
+% them are the latches and the shifts below.
 -define(MODE_NONE, 0).
 -define(MODE_TEXT, 1).
 -define(MODE_DIGITS, 2).
@@ -1190,6 +1204,9 @@
 -define(SUBMODE_PUNCT, 4).
 
 
+% The functional codewords of table 2 and of table 3: the latches of the text,
+% the byte and the digit modes, the byte shift, and the reserved values that
+% this coder never emits.
 -define(TEXT_MODE_FIX, 900).
 -define(BYTES_MODE_FIX1, 901).
 -define(DIGIT_MODE_FIX, 902).
@@ -1202,6 +1219,8 @@
 -define(BYTES_MODE_FIX2, 924).
 -define(MACRO_CTL_BEGIN, 928).
 
+% The submode latches of 5.4.2.3, the values 25, 27, 28 and 29 of table 5 and
+% the switches table 7 prescribes: al, ll, ml and the shift ps.
 -define(LATCH_ALPHA_TO_LOWER, 27).
 -define(LATCH_ALPHA_TO_MIXED, 28).
 -define(LATCH_LOWER_TO_MIXED, 28).
@@ -1237,6 +1256,8 @@
 -define(MACRO_FIELD_SEGMENTS, 1).
 -define(MACRO_MAX_SEGMENTS, 99999).
 
+% The same limits from the other side, 4.5 d) 3) and 5.2.1: at most 928
+% codewords in a symbol and at most 925 of data codewords.
 -define(MAX_CODEWORDS, 928).
 -define(MAX_DATA_CODEWORDS, 925).
 
@@ -1252,6 +1273,8 @@
 % four sides.
 -define(QUIET_ZONE, 10).
 
+% The defaults of the options: a single symbol (5.13), the strongest level
+% that fits (5.7.1) and a matrix left free in both directions (4.5 d).
 -define(DEFAULT_OPTS,
         #{
           structured => false,
@@ -1862,6 +1885,7 @@ split_rows(RowSize, List) ->
     [Row | split_rows(RowSize, Rest)].
 
 
+-spec add_row_indicators(0..2, 1..90, [0..928], 1..30, 3..90, ecc_level()) -> [0..928].
 add_row_indicators(0 = _ClusterNum, RowNum, Row, Cols, Rows, _EccLevel) ->
     Li = 30 * ((RowNum - 1) div 3) + (Rows - 1) div 3,
     Ri = 30 * ((RowNum - 1) div 3) + (Cols - 1),

@@ -22,6 +22,7 @@
          structured_size_required/1,
          ecc_level_of_the_symbol/1,
          matrix_and_level_errors/1,
+         row_indicators/1,
          invalid_option/1]).
 
 -spec all() -> [atom()].
@@ -35,6 +36,7 @@ all() -> [symbol_shape,
           structured_size_required,
           ecc_level_of_the_symbol,
           matrix_and_level_errors,
+          row_indicators,
           invalid_option].
 
 -spec suite() -> [[]].
@@ -242,6 +244,31 @@ matrix_and_level_errors(_Config) ->
                                                          #{ecc_level => Level}))
                   end,
                   [-1, 9, high]).
+
+%% The row indicators of 5.11.3: the two codewords that stand next to the
+%% start and the stop sign of every row carry the number of the row, the
+%% number of rows and of columns and the error correction level.  The numbers
+%% below are the formulas of 5.11.3.1 and 5.11.3.2 for a symbol of 43 rows of
+%% 12 columns at level 8 — the strongest level of table 9.
+row_indicators(_Config) ->
+    Rows = 43, Columns = 12, Level = 8,
+    % (r - 1) div 3 = 14 and (r - 1) rem 3 = 0, so the level of the symbol is
+    % the number 8 * 3 = 24 of the formulas.
+    ?assertEqual({14, 11}, indicators(0, 1, Columns, Rows, Level)),
+    ?assertEqual({24, 14}, indicators(1, 2, Columns, Rows, Level)),
+    ?assertEqual({11, 24}, indicators(2, 3, Columns, Rows, Level)),
+    % the fourth row starts the second group of three rows, and its indicators
+    % are 30 higher than those of the first one.
+    ?assertEqual({44, 41}, indicators(0, 4, Columns, Rows, Level)),
+    % the largest symbol of 4.5 d) at the strongest level: the field of the
+    % level stays below the 30 of the row number, and the whole codeword stays
+    % below the 929 of the alphabet.
+    ?assertEqual({899, 896}, indicators(2, 90, 30, 90, Level)).
+
+indicators(Cluster, RowNumber, Columns, Rows, Level) ->
+    [Left | Rest] = bar_pdf417:add_row_indicators(Cluster, RowNumber, [0],
+                                                  Columns, Rows, Level),
+    {Left, lists:last(Rest)}.
 
 %% The control block of a macro symbol, read off the example of H.4: the
 %% marker 928, the index of the segment in the digit mode (the first segment
