@@ -17,6 +17,7 @@
          incorrect_text/1,
          incorrect_segment/1,
          compaction_modes/1,
+         byte_eci/1,
          structured_set/1,
          macro_block/1,
          structured_size_required/1,
@@ -31,6 +32,7 @@ all() -> [symbol_shape,
           incorrect_text,
           incorrect_segment,
           compaction_modes,
+          byte_eci,
           structured_set,
           macro_block,
           structured_size_required,
@@ -142,6 +144,39 @@ compaction_modes(_Config) ->
     ?assertEqual([1, 89, 901, 0, 1, 2, 902, 222, 199],
                  bar_pdf417:segments_to_codewords(
                    [{text, <<"ABC">>}, {byte, <<0, 1, 2>>}, {digit, <<"99999">>}])).
+
+%% The extended channel interpretation of 5.5: a byte piece may name the
+%% interpretation its bytes carry, and the sequence of table 8 stands right
+%% after the latch of the byte mode, where 5.5.3.2 allows it.  The numbers of
+%% the example of 5.5.3.1 and the two borders of the three forms of the table
+%% are the ones the standard itself gives.
+byte_eci(_Config) ->
+    %% 900..810899: 926, the number div 900 - 1 and the number mod 900.
+    ?assertEqual([901, 926, 14, 79, 65],
+                 bar_pdf417:segments_to_codewords([{byte, 13579, <<"A">>}])),
+    ?assertEqual([901, 926, 899, 899, 121],
+                 bar_pdf417:segments_to_codewords([{byte, 810899, <<"y">>}])),
+    %% 0..899: 927 and the number itself.
+    ?assertEqual([901, 927, 3, 97, 98],
+                 bar_pdf417:segments_to_codewords([{byte, 3, <<"ab">>}])),
+    ?assertEqual([901, 927, 899, 121],
+                 bar_pdf417:segments_to_codewords([{byte, 899, <<"y">>}])),
+    %% 810900..811799: 925 and the number without its first 810900.
+    ?assertEqual([901, 925, 0, 121],
+                 bar_pdf417:segments_to_codewords([{byte, 810900, <<"y">>}])),
+    ?assertEqual([901, 925, 899, 121],
+                 bar_pdf417:segments_to_codewords([{byte, 811799, <<"y">>}])),
+    %% The interpretation does not change the byte mode itself: the same six
+    %% bytes under the latch 924, only the sequence is inserted after it.
+    ?assertEqual([924, 927, 5, 163, 179, 507, 603, 522],
+                 bar_pdf417:segments_to_codewords([{byte, 5, <<"abcdef">>}])),
+    %% A number outside the range of table 8 is refused, and a single byte
+    %% keeps the latch instead of the shift 913, which has no room for the
+    %% interpretation.
+    ?assertError({incorrect_segment, {byte, -1, <<"A">>}},
+                 bar_pdf417:segments_to_codewords([{byte, -1, <<"A">>}])),
+    ?assertError({incorrect_segment, {byte, 811800, <<"A">>}},
+                 bar_pdf417:segments_to_codewords([{byte, 811800, <<"A">>}])).
 
 %% A message too big for one symbol comes back as a set of them, and every
 %% symbol of the set is a symbol of its own: the shape it reports matches the

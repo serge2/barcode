@@ -11,6 +11,10 @@
 %                                           - yes
 % Choosing the compaction mode over the text it is given
 %                                           - yes
+% ECI, the extended channel interpretation of a byte piece (5.5): the
+%   sequence of table 8 right after the latch of the byte mode, asked for by
+%   a piece of the shape {byte, Eci, Data}
+%                                           - yes
 % Error correction, levels 0 to 8 (5.7.1), the level asked for by the caller
 %   or the strongest one that fits                                - yes
 % The matrix, the symbol length descriptor and the padding codewords
@@ -28,9 +32,6 @@
 %   number of segments (923) and, in the last symbol, the terminator 922.
 %   Asked for by the option `structured`
 %                                           - yes, the segment count only
-% ECI, the extended channel interpretation (5.5): the codewords 925, 926 and
-%   927 are never emitted, so the bytes of the byte mode keep the default
-%   interpretation of Annex B (ECI 3)      - no
 % GLI, the generalized interpretation of 5.5 and Appendix M
 %                                           - no
 % Compact PDF417, the shortened ends of the rows (5.12)
@@ -92,7 +93,13 @@
 %% mode of 5.4.3.  `auto' asks the coder to choose the mode, possibly
 %% switching it inside the piece; a bare binary means the same thing.
 -type compaction() :: text | digit | byte.
--type segment() :: binary() | {compaction() | auto, binary()}.
+
+%% The number of the extended channel interpretation of 5.5.2: 0..811799,
+%% the range table 8 of 5.5.3.1 can name.
+-type eci() :: 0..811799.
+
+-type segment() :: binary() | {compaction() | auto, binary()}
+                 | {byte, eci(), binary()}.
 
 %% A symbol the coder reports: the size of the bitmap in modules and the
 %% modules themselves, the dark module being 1.
@@ -1219,6 +1226,14 @@
 -define(BYTES_MODE_FIX2, 924).
 -define(MACRO_CTL_BEGIN, 928).
 
+% The codewords that open an extended channel interpretation, table 8 of
+% 5.5.3.1: 927 for the numbers up to 899, 926 for the two codeword form and
+% 925 for the numbers from 810900 on, 811799 of them in all.
+-define(ECI_CW_1, 927).
+-define(ECI_CW_2, 926).
+-define(ECI_CW_3, 925).
+-define(MAX_ECI, 811799).
+
 % The submode latches of 5.4.2.3, the values 25, 27, 28 and 29 of table 5 and
 % the switches table 7 prescribes: al, ll, ml and the shift ps.
 -define(LATCH_ALPHA_TO_LOWER, 27).
@@ -1487,6 +1502,8 @@ piece_of(Segment, Capacity) ->
 
 cut_segment({Mode, Data}, Parts) ->
     [{Mode, Piece} || Piece <- cut_data(Data, Parts)];
+cut_segment({byte, Eci, Data}, Parts) ->
+    [{byte, Eci, Piece} || Piece <- cut_data(Data, Parts)];
 cut_segment(Data, Parts) when is_binary(Data) ->
     cut_data(Data, Parts).
 
@@ -1652,7 +1669,39 @@ segment_to_codewords({byte, Bin}, {Mode, SubMode}) ->
            {encode_one_byte(Chars), {Mode, SubMode}};
        true ->
            {encode_bytes(Chars), {?MODE_BYTES, SubMode}}
-    end.
+    end;
+
+%% A byte piece that names the interpretation of its bytes: the shift 913 of
+%% 5.4.3.1 has no room for an ECI, so the latch of the byte mode is used and
+%% the sequence of 5.5.3.1 follows it, one of the places 5.5.3.2 allows.
+segment_to_codewords({byte, Eci, Bin}, {_Mode, SubMode})
+  when is_integer(Eci), Eci >= 0, Eci =< ?MAX_ECI ->
+    Chars = binary_to_list(Bin),
+    if Chars == [] ->
+           error({incorrect_segment, {byte, Eci, Bin}});
+       true ->
+           {encode_eci_bytes(Chars, Eci), {?MODE_BYTES, SubMode}}
+    end;
+
+segment_to_codewords({byte, Eci, Bin}, _State) ->
+    error({incorrect_segment, {byte, Eci, Bin}}).
+
+
+%% Table 8 of 5.5.3.1: the number of the interpretation in one, two or three
+%% codewords.
+eci_codewords(Eci) when Eci =< 899 ->
+    [?ECI_CW_1, Eci];
+eci_codewords(Eci) when Eci =< 810899 ->
+    [?ECI_CW_2, Eci div 900 - 1, Eci rem 900];
+eci_codewords(Eci) when Eci =< ?MAX_ECI ->
+    [?ECI_CW_3, Eci - 810900].
+
+encode_eci_bytes(Chars, Eci) ->
+    Latch = case length(Chars) rem 6 of
+                0 -> ?BYTES_MODE_FIX2;
+                _ -> ?BYTES_MODE_FIX1
+            end,
+    [Latch | eci_codewords(Eci) ++ bytes_mode_values(Chars)].
 
 chars_to_codewords(Mode, SubMode, [_|_] = Chars, CodewordsAcc) ->
     {Digits, RestChars} = split_digit_chars(Chars),
