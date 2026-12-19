@@ -23,6 +23,7 @@
          structured_size_required/1,
          ecc_level_of_the_symbol/1,
          matrix_and_level_errors/1,
+         row_height_and_quiet_zone/1,
          row_indicators/1,
          invalid_option/1]).
 
@@ -38,6 +39,7 @@ all() -> [symbol_shape,
           structured_size_required,
           ecc_level_of_the_symbol,
           matrix_and_level_errors,
+          row_height_and_quiet_zone,
           row_indicators,
           invalid_option].
 
@@ -279,6 +281,36 @@ matrix_and_level_errors(_Config) ->
                                                          #{ecc_level => Level}))
                   end,
                   [-1, 9, high]).
+
+%% The height of a row and the quiet zone, 5.8.2 and 5.8.3.  A row is 17
+%% modules of the start sign, 17 modules of every codeword of the row — the
+%% data ones and the two indicators — and 18 modules of the stop sign, with
+%% the quiet zone on both hands; the height is the height of a row times the
+%% number of the rows, with the same zone above and below.  5.8.2 asks for a
+%% row of at least three modules, 5.8.3 for a zone of at least two.
+row_height_and_quiet_zone(_Config) ->
+    Shape = fun(RowHeight, Zone) ->
+                    [{W, H, Bitmap}] = bar_pdf417:encode(
+                                         <<"Hello">>,
+                                         #{rows => 3, columns => 3,
+                                           row_height => RowHeight,
+                                           quiet_zone => Zone}),
+                    ?assertEqual(W * H, bit_size(Bitmap)),
+                    {W, H}
+            end,
+    % The defaults of the coder: a row five modules tall, ten of the zone.
+    ?assertEqual({140, 35}, Shape(5, 10)),
+    % The smallest row of 5.8.2 and the smallest zone of 5.8.3.
+    ?assertEqual({124, 13}, Shape(3, 2)),
+    % A taller row makes the symbol taller by the rows it adds, and does not
+    % touch its width; a wider zone grows both.
+    ?assertEqual({140, 170}, Shape(50, 10)),
+    ?assertEqual({180, 75}, Shape(5, 30)),
+    % Below the two minimums the option is refused.
+    ?assertError({invalid_option, row_height, 2},
+                 bar_pdf417:encode(<<"Hello">>, #{row_height => 2})),
+    ?assertError({invalid_option, quiet_zone, 1},
+                 bar_pdf417:encode(<<"Hello">>, #{quiet_zone => 1})).
 
 %% The row indicators of 5.11.3: the two codewords that stand next to the
 %% start and the stop sign of every row carry the number of the row, the

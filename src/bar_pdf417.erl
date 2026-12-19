@@ -21,8 +21,8 @@
 %   (5.9.2)                                 - yes
 % The clusters, the row indicators, the start and the stop signs
 %   (5.3.2, 5.11)                           - yes
-% The quiet zone of 10 modules on all four sides (5.8.3)
-%                                           - yes, fixed
+% The quiet zone around the symbol, 10 modules on all four sides by default
+%   (5.8.3)                                 - yes, the option `quiet_zone'
 %
 % What the coder does not do:
 % Macro PDF417, the structured append of PDF417 (5.13): the message is
@@ -51,9 +51,9 @@
 %   the other one free; the level is the one that was asked for, or the
 %   strongest that fits when it was not
 %                                           - yes
-% Anything else the caller may want to set: the aspect ratio, the quiet zone
-%   (5.8)
-%                                           - no
+% The height of a row and the quiet zone around the symbol (5.8.2, 5.8.3):
+%   the options `row_height' and `quiet_zone'
+%                                           - yes
 % Segments of the message: the request is a list of pieces, every piece either
 %   a binary the coder compacts as it sees fit or a pair of a mode and its
 %   data, the modes of 5.4.1.1 being text, digit and byte, and `auto' naming
@@ -62,9 +62,9 @@
 %
 % The contract: encode/2 takes the list of segments and an options map, and
 % reports a list of symbols, one per symbol of a set.  Of the options,
-% `structured`, the error correction level and the pinned size of the symbol
-% are here; the quiet zone, the format and the interpretation are still to be
-% added.
+% `structured', the error correction level, the pinned size of the symbol,
+% the height of a row and the quiet zone are here; the format of the symbol
+% is still to be added.
 
 -export([
          encode/2,
@@ -85,8 +85,10 @@
           structured => boolean(),  % 5.13 Macro PDF417, the default is false
           ecc_level => ecc_level(), % 5.7.1: the default is the strongest
           rows => pos_integer(),    % 4.5 d) 1): 3..90 rows,
-          columns => pos_integer()  % 4.5 d) 2): 1..30 columns.  Both are
-        }.                          % both are asked for in a set
+          columns => pos_integer(), % 4.5 d) 2): 1..30 columns.  Both are
+          row_height => pos_integer(), % both are asked for in a set
+          quiet_zone => pos_integer() % 5.8.2, 5.8.3: the height of a row
+        }.                          % and the zone around the symbol
 
 %% A piece of the message and the compaction mode its data is to be carried
 %% in (5.4.1.1): the text mode of 5.4.2, the digit mode of 5.4.4 or the byte
@@ -111,7 +113,9 @@
 -type plan() :: #{rows => pos_integer(),
                   columns => pos_integer(),
                   ecc_level => ecc_level(),
-                  pads => non_neg_integer()}.
+                  pads => non_neg_integer(),
+                  row_height => pos_integer(),
+                  quiet_zone => pos_integer()}.
 
 %% The sequences of bars and spaces of the 929 codewords of the three
 %% clusters, the table A.1 of Annex A: every row is the codeword value with
@@ -1281,21 +1285,31 @@
 % correction codewords, 512 of them at the strongest level 8.
 -define(MAX_ECC_LEVEL, 8).
 
-% Row height Y = 5X satisfies 5.8.2 (Y >= 3X).
+% The row height of 5.8.2, the default Y = 5X; the clause asks for Y >= 3X
+% only, and the coder keeps the same limit on the other side so that a
+% symbol of 90 rows stays a picture a caller can draw.
 -define(ROW_HEIGHT, 5).
+-define(MIN_ROW_HEIGHT, 3).
+-define(MAX_ROW_HEIGHT, 100).
 
-% Quiet zone, 5.8.3: at least 2X on every side; 10 modules are used on all
-% four sides.
+% Quiet zone, 5.8.3: at least 2X on every side; the default is 10 modules on
+% all four sides, and the coder keeps its own cap so that the picture does
+% not grow without end.
 -define(QUIET_ZONE, 10).
+-define(MIN_QUIET_ZONE, 2).
+-define(MAX_QUIET_ZONE, 100).
 
 % The defaults of the options: a single symbol (5.13), the strongest level
-% that fits (5.7.1) and a matrix left free in both directions (4.5 d).
+% that fits (5.7.1), a matrix left free in both directions (4.5 d) and the
+% height and the quiet zone of 5.8.
 -define(DEFAULT_OPTS,
         #{
           structured => false,
           ecc_level => undefined,
           rows => undefined,
-          columns => undefined
+          columns => undefined,
+          row_height => ?ROW_HEIGHT,
+          quiet_zone => ?QUIET_ZONE
          }).
 
 -spec encode([segment()] | binary(), options()) -> [symbol()] | no_return().
@@ -1331,6 +1345,14 @@ check_option(rows, Value, Acc) when is_integer(Value), Value >= ?MIN_ROWS,
 check_option(columns, Value, Acc) when is_integer(Value), Value >= 1,
                                        Value =< ?MAX_COLS ->
     Acc#{columns => Value};
+check_option(row_height, Value, Acc) when is_integer(Value),
+                                          Value >= ?MIN_ROW_HEIGHT,
+                                          Value =< ?MAX_ROW_HEIGHT ->
+    Acc#{row_height => Value};
+check_option(quiet_zone, Value, Acc) when is_integer(Value),
+                                          Value >= ?MIN_QUIET_ZONE,
+                                          Value =< ?MAX_QUIET_ZONE ->
+    Acc#{quiet_zone => Value};
 check_option(Key, Value, _Acc) ->
     error({invalid_option, Key, Value}).
 
@@ -1368,7 +1390,9 @@ plan(DataSize, ControlSize, Options) ->
             #{rows => RowsNum,
               columns => ColsNum,
               ecc_level => Level,
-              pads => Area - DataSize - ControlSize - 1 - ecc_size(Level)};
+              pads => Area - DataSize - ControlSize - 1 - ecc_size(Level),
+              row_height => maps:get(row_height, Options, ?ROW_HEIGHT),
+              quiet_zone => maps:get(quiet_zone, Options, ?QUIET_ZONE)};
         [] ->
             error(no_matrix(DataSize, ControlSize, Options))
     end.
@@ -1435,7 +1459,8 @@ no_matrix(DataSize, ControlSize, Options) ->
 %% and the correction codewords behind them all (5.6, 5.7.1, 5.9.2).
 -spec symbol([0..928], [0..928], plan()) -> symbol().
 symbol(Codewords, Control, #{rows := RowsNum, columns := ColsNum,
-                             ecc_level := EccLevel, pads := PadsNum}) ->
+                             ecc_level := EccLevel, pads := PadsNum,
+                             row_height := RowHeight, quiet_zone := QuietZone}) ->
     Pads = lists:duplicate(PadsNum, ?CODEWORD_PAD),
     % 5.2.3 a) and 5.6: the symbol length descriptor carries the total number
     % of data codewords, the padding codewords included, so it can only be
@@ -1446,7 +1471,8 @@ symbol(Codewords, Control, #{rows := RowsNum, columns := ColsNum,
     DataAndPad = [SymbolLength | Codewords] ++ Pads ++ Control,
     EccCodewords = calc_ecc(DataAndPad, EccLevel),
     FullCodewords = DataAndPad ++ EccCodewords,
-    BitmapList = encode_codewords(ColsNum, RowsNum, EccLevel, FullCodewords),
+    BitmapList = encode_codewords(ColsNum, RowsNum, EccLevel, FullCodewords,
+                                  RowHeight, QuietZone),
     Width = bit_size(hd(BitmapList)),
     Height = length(BitmapList),
     {Width, Height, list_to_bitstring(BitmapList)}.
@@ -1905,7 +1931,9 @@ bytes_to_base900(Integer, Acc) ->
 
 
 
-encode_codewords(Cols, Rows, EccLevel, Codewords) ->
+-spec encode_codewords(1..30, 3..90, ecc_level(), [0..928],
+                       pos_integer(), pos_integer()) -> [bitstring()].
+encode_codewords(Cols, Rows, EccLevel, Codewords, RowHeight, QuietZone) ->
     RowsList = split_rows(Cols, Codewords),
     StartBits = schema_to_bits(?START_SCHEMA),
     StopBits = schema_to_bits(?STOP_SCHEMA),
@@ -1917,15 +1945,15 @@ encode_codewords(Cols, Rows, EccLevel, Codewords) ->
                                RowBits = encode_row(RowSchemas),
                                % 5.8.3: quiet zone at the left and at the
                                % right hand of the row
-                               QuietZone = <<0:?QUIET_ZONE>>,
-                               FullRowBits = <<QuietZone/bits, StartBits/bits, RowBits/bits, StopBits/bits, QuietZone/bits>>,
-                               {lists:duplicate(?ROW_HEIGHT, FullRowBits), RowNum + 1}
+                               Quiet = <<0:QuietZone>>,
+                               FullRowBits = <<Quiet/bits, StartBits/bits, RowBits/bits, StopBits/bits, Quiet/bits>>,
+                               {lists:duplicate(RowHeight, FullRowBits), RowNum + 1}
                        end, 1, RowsList),
     Bitmap = lists:flatten(Bitmaps),
     % 5.8.3: the symbol needs a quiet zone above and below it as well; the
     % same width as on the sides of the rows is used.
     EmptyRow = <<0:(bit_size(hd(Bitmap)))>>,
-    QuietRows = lists:duplicate(?QUIET_ZONE, EmptyRow),
+    QuietRows = lists:duplicate(QuietZone, EmptyRow),
     QuietRows ++ Bitmap ++ QuietRows.
 
 split_rows(_RowSize, []) -> [];
