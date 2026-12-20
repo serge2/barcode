@@ -261,7 +261,7 @@ coder answers with a list of symbols here too, one per symbol of a set.
 
 | setting           | values        | default                              |
 |-------------------|---------------|--------------------------------------|
-| `ecc_level`       | 0..8          | the strongest level the symbol fits  |
+| `ecc_level`       | 0..8          | the strongest for one symbol, 5 for a set |
 | `rows`            | 3..90         | the smallest that fits               |
 | `columns`         | 1..30         | the smallest that fits               |
 | `row_height`      | modules, 3..100 | 5                                  |
@@ -319,6 +319,78 @@ ECI header of table 8 right after the latch of the byte mode; without a
 number the bytes are written without any header, which is what the
 standard asks for and keeps the symbol small.
 
+A piece may name the interpretation of its bytes — `{byte, Eci, Data}`,
+where `Eci` is a number of the registry, 0..811799.  The coder writes the
+ECI header of table 8 right after the latch of the byte mode; without a
+number the bytes are written without any header, which is what the
+standard asks for and keeps the symbol small.
+
+The ECI numbers of the common character sets
+--------------------------------------------
+
+The registry is long, and the coder reads no part of it: it writes the
+number you gave it as the three sequences of table 8 — `927` followed by
+the number for 0..899, `926` and two codewords for 900..810899, `925` and
+one more for 810900..811799.  These are the numbers a reader expects for
+the sets a document is usually written in:
+
+| ECI  | the bytes mean                | note                                   |
+|------|-------------------------------|----------------------------------------|
+| 0    | the encoder's default set     | the old GLI 0, not for new applications |
+| 1    | the old GLI 1 set             | the same, kept for old readers          |
+| 2    | CP437                         | the preferred form of the old GLI 0     |
+| 3    | ISO/IEC 8859-1 (Latin-1)      | the default of PDF417, needs no header  |
+| 4    | ISO/IEC 8859-2 (Latin-2)     |                                       |
+| 5    | ISO/IEC 8859-3 (Latin-3)     |                                       |
+| 6    | ISO/IEC 8859-4 (Latin-4)     |                                       |
+| 7    | ISO/IEC 8859-5 (Cyrillic)    | annex ДБ.3 of the standard             |
+| 8    | ISO/IEC 8859-6 (Arabic)      |                                       |
+| 9    | ISO/IEC 8859-7 (Greek)       |                                       |
+| 10   | ISO/IEC 8859-8 (Hebrew)      |                                       |
+| 11   | ISO/IEC 8859-9 (Latin-5)     |                                       |
+| 12   | ISO/IEC 8859-10 (Latin-6)    |                                       |
+| 13   | ISO/IEC 8859-11 (Thai)       |                                       |
+| 15   | ISO/IEC 8859-13 (Latin-7)    |                                       |
+| 16   | ISO/IEC 8859-14 (Latin-8)    |                                       |
+| 17   | ISO/IEC 8859-15 (Latin-9)    |                                       |
+| 18   | ISO/IEC 8859-16 (Latin-10)   |                                       |
+| 20   | Shift JIS                     |                                       |
+| 21   | Windows-1250                  |                                       |
+| 22   | Windows-1251                  | the Cyrillic a Windows reader expects   |
+| 23   | Windows-1252                  |                                       |
+| 24   | Windows-1256 (Arabic)         |                                       |
+| 25   | UTF-16, big endian            |                                       |
+| 26   | UTF-8                         | the number to name for a UTF-8 text     |
+| 27   | ISO/IEC 646 (US-ASCII)        |                                       |
+| 28   | Big5                          |                                       |
+| 29   | GB/T 2312                     |                                       |
+| 30   | KS X 1001                     |                                       |
+| 31   | GBK                           |                                       |
+| 32   | GB 18030                      |                                       |
+| 33   | UTF-16, little endian         |                                       |
+| 34   | UTF-32, big endian            |                                       |
+| 35   | UTF-32                        |                                       |
+
+The bytes themselves are the coder's concern only as bytes: it does not
+convert a text from one set to another, and it does not check that the
+bytes you gave are legal in the set you named.  A text in UTF-8 is
+therefore given as it stands, with the number named:
+
+```erlang
+%% a Cyrillic text, read back as UTF-8
+bar_pdf417:encode([{byte, 26, unicode:characters_to_binary("Штрих-код")}], #{}).
+
+%% the same text in the Cyrillic of ISO/IEC 8859-5, whose bytes the caller
+%% has to provide — the coder does not recode
+bar_pdf417:encode([{byte, 7, <<16#C8, 16#E2, 16#E0, 16#D8, 16#E5,
+                               16#2D, 16#DA, 16#DE, 16#D4>>}], #{}).
+```
+
+A number outside 0..899 costs one codeword more than the short form: the
+ECI of UTF-8, 26, is written as the two codewords `927, 26`, while a
+number of the upper ranges, 13579 for instance, is written as the three
+`926, 14, 79`.
+
 A set of symbols: Macro PDF417
 ------------------------------
 
@@ -326,6 +398,16 @@ A text longer than one symbol carries is divided between the symbols of
 a set: ask for it with `structured => true` and name the matrix — both
 `rows` and `columns`, because every symbol of a set is cut to that one
 matrix.  The coder returns the symbols in their order.
+
+In a set the matrix is yours, so the number of symbols is the thing the
+coder chooses — and the error correction level is not traded against it.
+A single symbol left free takes the strongest level its matrix can carry,
+since those codewords would else go unused; a set takes **level 5**
+instead, the same in every one of its symbols, because the strongest
+level a matrix could carry would only enlarge the set.  A level you name
+is kept.  1000 bytes cut to a 10×10 matrix give 6 symbols at level 0, 21
+at the level of a set, and a matrix too small for that level is cut to
+the strongest it does carry.
 
 ```erlang
 %% several symbols, in the order of the set
@@ -382,6 +464,16 @@ What the PDF417 coder does, and does not do
   does not check them: it does not know whether the sender you named is
   a real one, and `macro_checksum => true` means "compute the CRC over
   the data you gave me", not "this file is intact".
+- The fields of annex H ride in the **first** symbol of the set, one copy
+  each.  The standard leaves their place to the encoder (H.4 shows them in
+  the first symbol, H.6.1 lets a decoder gather them from any symbol of the
+  set), and only the number of segments is repeated, since H.2.3 asks for
+  that in every segment once it is used at all.  A decoder that reads one
+  symbol of a set on its own sees the fields only in the first of them.
+- The library writes an ECI number, it does not know the character set
+  behind it: it neither recodes a text from one set to another nor checks
+  that the bytes are legal in the set the number names.  A number outside
+  0..811799 is refused, a number inside it is written as table 8 says.
 - Not implemented: the generalized interpretation (GLI, 5.5 and annex M),
   the compact form of 5.12, the composite component of 5.13, and the
   codeword 921 of the reader initialization.
