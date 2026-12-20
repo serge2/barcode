@@ -1299,6 +1299,16 @@
 % correction codewords, 512 of them at the strongest level 8.
 -define(MAX_ECC_LEVEL, 8).
 
+% The level a set of symbols is cut to when the caller did not name one.  A
+% single symbol left free takes the strongest level its matrix can carry,
+% since the codewords of a matrix that the data does not fill would else go
+% unused; a set is different, because its matrix is named by the caller and
+% the coder is left to choose the number of symbols instead.  The strongest
+% level then buys the largest number of symbols out of the same message, and
+% a caller who wants it asks for it by name.  Level 5 is the middle of 5.7.1
+% that a set of documents is drawn at in practice.
+-define(SET_ECC_LEVEL, 5).
+
 % The row height of 5.8.2, the default Y = 5X; the clause asks for Y >= 3X
 % only, and the coder keeps the same limit on the other side so that a
 % symbol of 90 rows stays a picture a caller can draw.
@@ -1350,6 +1360,10 @@ encode(Segments, Options) when is_list(Segments) ->
 %% never a silent default: an unnoticed typo would make another symbol than
 %% the caller asked for.
 -spec parse_options(options()) -> options() | no_return().
+parse_options(Options) when not is_map(Options) ->
+    % a list or a tuple where a map was asked for says nothing by itself;
+    % the shape that was given is named instead of a bare badmap
+    error({invalid_options, Options});
 parse_options(Options) ->
     maps:fold(fun check_option/3, ?DEFAULT_OPTS, Options).
 
@@ -1517,17 +1531,36 @@ symbol(Codewords, Control, #{rows := RowsNum, columns := ColsNum,
 macro_symbols(Segments, Options) ->
     {Rows, Columns} = set_size(Options),
     FileId = file_id(segments_to_codewords(Segments)),
-    % H.1: the fields the caller named.  H.4 puts them in the first symbol of
-    % the set, and the capacity of every symbol is taken with the widest
-    % control block of the set, the one of the first symbol here, so that no
-    % symbol of the set overflows.
+    % H.1: the fields the caller named.  Where they stand in the set is the
+    % choice of the encoder (H.4 shows them in the first symbol, H.6.1 lets a
+    % decoder gather the fields of any symbol of it), and this coder makes the
+    % cheap choice: one copy of every field, in the first symbol of the set.
+    % Only the number of segments is repeated, since H.2.3 asks for it in
+    % every segment once it is used at all.
     Fields = macro_fields(Segments, Options),
-    ControlSize = length(macro_block(0, true, FileId, segment_count_field(1)))
-                    + length(Fields),
-    #{ecc_level := Level} = plan(0, ControlSize, Options),
-    Capacity = Rows * Columns - 1 - ControlSize - ecc_size(Level),
-    true = Capacity > 0 orelse error({too_small_matrix, {Rows, Columns}}),
-    Groups = pack_pieces(sized_pieces(Segments, Capacity), Capacity),
+    Bare = length(macro_block(0, true, FileId, segment_count_field(1))),
+    % 5.7.1: a set is cut to one level in all its symbols, since a set whose
+    % symbols correct a different number of errors is not a set.  The level is
+    % the one the caller named, or the level of a set — not the strongest the
+    % matrix can carry: the matrix here is named by the caller and the coder
+    % is left to choose the number of symbols, so the strongest level would
+    % buy the largest number of symbols out of the same message.  A matrix too
+    % small for the level of a set is cut to the strongest it does carry.
+    Level = case maps:get(ecc_level, Options, undefined) of
+                undefined ->
+                    #{ecc_level := Strongest} = plan(0, Bare + length(Fields), Options),
+                    min(?SET_ECC_LEVEL, Strongest);
+                Named ->
+                    Named
+            end,
+    #{ecc_level := Level} = plan(0, Bare + length(Fields),
+                                 Options#{ecc_level => Level}),
+    Room = Rows * Columns - 1 - ecc_size(Level),
+    FirstCapacity = Room - Bare - length(Fields),
+    RestCapacity = Room - Bare,
+    true = FirstCapacity > 0 orelse error({too_small_matrix, {Rows, Columns}}),
+    Groups = pack_pieces(sized_pieces(Segments, FirstCapacity),
+                         FirstCapacity, RestCapacity),
     Count = length(Groups),
     if Count > ?MACRO_MAX_SEGMENTS ->
             % H.2.1: the index of a segment is five digits wide, and no set
@@ -1537,11 +1570,20 @@ macro_symbols(Segments, Options) ->
             [begin
                  Codewords = segments_to_codewords(Group),
                  Block = macro_block(Index, Index =:= Count - 1, FileId,
-                                     segment_count_field(Count) ++ Fields),
-                 symbol(Codewords, Block, plan(length(Codewords), length(Block), Options))
+                                     segment_count_field(Count)
+                                         ++ fields_of(Index, Fields)),
+                 symbol(Codewords, Block,
+                        plan(length(Codewords), length(Block),
+                             Options#{ecc_level => Level}))
              end
              || {Index, Group} <- lists:zip(lists:seq(0, Count - 1), Groups)]
     end.
+
+
+%% The fields of H.1 ride in the first symbol of the set only; the number of
+%% segments, which H.2.3 repeats, is added by the caller of this.
+fields_of(0, Fields) -> Fields;
+fields_of(_, _Fields) -> [].
 
 
 %% Every piece of the message with the number of codewords it costs a symbol
@@ -1590,15 +1632,23 @@ take_pieces(Data, [Size | Rest], Acc) ->
 %% by what each of them costs on its own; the codewords of a whole symbol are
 %% never more than that, since the segments it shares a symbol with can only
 %% save it a latch of the mode they are already in.
--spec pack_pieces([{segment(), pos_integer()}], pos_integer()) -> [[segment()]].
-pack_pieces(Sized, Capacity) ->
-    Groups = lists:foldl(
-               fun({Piece, Size}, [{Used, Current} | Rest]) when Size + Used =< Capacity ->
-                       [{Used + Size, [Piece | Current]} | Rest];
-                  ({Piece, Size}, Acc) ->
-                       [{Size, [Piece]} | Acc]
-               end, [], Sized),
-    [lists:reverse(Current) || {_Used, Current} <- lists:reverse(Groups)].
+-spec pack_pieces([{segment(), pos_integer()}], pos_integer(), pos_integer()) -> [[segment()]].
+pack_pieces(Sized, FirstCapacity, RestCapacity) ->
+    pack_pieces(Sized, FirstCapacity, RestCapacity, []).
+
+%% The first symbol of the set carries the fields of H.1 and has the narrower
+%% room of the two; the rest are packed to the wider one.
+pack_pieces([], _Capacity, _Rest, Groups) ->
+    [lists:reverse(Current) || Current <- lists:reverse(Groups)];
+pack_pieces(Sized, Capacity, Rest, Groups) ->
+    {Taken, Left} = take_pieces(Sized, Capacity, 0, []),
+    pack_pieces(Left, Rest, Rest, [Taken | Groups]).
+
+take_pieces([{Piece, Size} | More], Capacity, Used, Taken)
+  when Used + Size =< Capacity ->
+    take_pieces(More, Capacity, Used + Size, [Piece | Taken]);
+take_pieces(Sized, _Capacity, _Used, Taken) ->
+    {lists:reverse(Taken), Sized}.
 
 
 

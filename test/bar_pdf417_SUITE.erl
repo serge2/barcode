@@ -195,12 +195,29 @@ structured_set(_Config) ->
                   end,
                   Symbols),
     %% Every symbol of the set is cut to the matrix that was asked for, the
-    %% way every symbol of a structured QR set is cut to one version.
-    ?assertEqual(lists:duplicate(12, {599, 170}),
+    %% way every symbol of a structured QR set is cut to one version.  Six of
+    %% them, the message being cut at the level of a set rather than at the
+    %% strongest the matrix could carry.
+    ?assertEqual(lists:duplicate(6, {599, 170}),
                  [{Width, Height} || {Width, Height, _} <- Symbols]),
     %% A message that fits into one symbol still comes back as a set of one.
     ?assertEqual(1, length(bar_pdf417:encode([<<"Hello">>],
-                                             #{structured => true, rows => 6, columns => 4}))).
+                                             #{structured => true, rows => 6, columns => 4}))),
+    %% 5.7.1: a set is cut to the level of a set, not to the strongest the
+    %% matrix could carry — the number of symbols is what the set leaves to
+    %% choose, and the strongest level would only enlarge it.  A level the
+    %% caller named is kept, and the same message at a weaker level takes
+    %% fewer symbols.
+    Long = binary:copy(<<"x">>, 1000),
+    Count = fun(Extra) ->
+                    length(bar_pdf417:encode([Long],
+                                             maps:merge(#{structured => true,
+                                                          rows => 10, columns => 10},
+                                                        Extra)))
+            end,
+    ?assertEqual(Count(#{ecc_level => 5}), Count(#{})),
+    ?assert(Count(#{ecc_level => 0}) < Count(#{ecc_level => 5})),
+    ?assert(Count(#{ecc_level => 2}) < Count(#{})).
 
 %% A set is not built without the matrix it is cut to: both numbers are
 %% asked for, and a number outside the ranges of 4.5 d) is refused.
@@ -211,6 +228,9 @@ structured_size_required(_Config) ->
                            bar_pdf417:encode([<<"Hello">>], Options#{structured => true}))
       end,
       [#{}, #{rows => 3}, #{columns => 3}]),
+    %% The options are a map; a list where a map was asked for names its own
+    %% shape instead of the badmap of maps:fold.
+    ?assertError({invalid_options, []}, bar_pdf417:encode([<<"Hello">>], [])),
     lists:foreach(
       fun(Options) ->
               ?assertError({invalid_option, _, _}, bar_pdf417:encode([<<"Hello">>], Options))
