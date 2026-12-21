@@ -194,20 +194,21 @@ structured_set(_Config) ->
                           ?assertEqual(Width * Height, bit_size(Bitmap))
                   end,
                   Symbols),
-    %% Every symbol of the set is cut to the matrix that was asked for, the
-    %% way every symbol of a structured QR set is cut to one version.  Six of
-    %% them, the message being cut at the level of a set rather than at the
-    %% strongest the matrix could carry.
-    ?assertEqual(lists:duplicate(6, {599, 170}),
+    %% Every symbol of the set is cut to the matrix that was asked for.  The
+    %% matrix is pinned, so the automatic level is the strongest one that
+    %% fits: level 8 here, and twelve symbols rather than six at level 5.
+    ?assertEqual(lists:duplicate(12, {599, 170}),
                  [{Width, Height} || {Width, Height, _} <- Symbols]),
+    ?assertEqual(Symbols,
+                 bar_pdf417:encode([{byte, Text}],
+                                   #{structured => true, rows => 30, columns => 30,
+                                     ecc_level => 8})),
     %% A message that fits into one symbol still comes back as a set of one.
     ?assertEqual(1, length(bar_pdf417:encode([<<"Hello">>],
                                              #{structured => true, rows => 6, columns => 4}))),
-    %% 5.7.1: a set is cut to the level of a set, not to the strongest the
-    %% matrix could carry — the number of symbols is what the set leaves to
-    %% choose, and the strongest level would only enlarge it.  A level the
-    %% caller named is kept, and the same message at a weaker level takes
-    %% fewer symbols.
+    %% A level the caller named is kept, and the same message at a weaker
+    %% level takes fewer symbols.  For this 10×10 matrix the strongest level
+    %% that fits is 5, so the automatic and explicit level-5 sets coincide.
     Long = binary:copy(<<"x">>, 1000),
     Count = fun(Extra) ->
                     length(bar_pdf417:encode([Long],
@@ -242,10 +243,10 @@ structured_size_required(_Config) ->
                  bar_pdf417:encode([{byte, binary:copy(<<"x">>, 100)}],
                                    #{structured => true, rows => 3, columns => 3})).
 
-%% The level a single symbol is cut at and the matrix that holds it.  Left
-%% free, the level is the strongest the coder can build and the matrix is the
-%% smallest that holds the data at that level; a level the caller pinned is
-%% kept, and the matrix grows with it.
+%% The level a single symbol is cut at and the matrix that holds it.  With a
+%% free matrix annex E.1 chooses the level from the data size; with both
+%% sides pinned the strongest level that fits is kept.  A level the caller
+%% pinned is always kept, and the matrix grows with it.
 ecc_level_of_the_symbol(_Config) ->
     %% "Hello" is 3 codewords of data, the descriptor makes 4 of them.  Level
     %% 0 costs 2 codewords of correction, so 6 codewords in all, and 3 rows
@@ -263,17 +264,32 @@ ecc_level_of_the_symbol(_Config) ->
     %% Level 8, the strongest of 5.7.1, costs 512 codewords, so 516 in all:
     %% 43 rows of 12 columns.
     ?assertEqual({293, 235}, shape(<<"Hello">>, #{ecc_level => 8})),
-    %% With the level left free the same strongest level is taken.
-    ?assertEqual({293, 235}, shape(<<"Hello">>, #{})),
-    %% A pinned matrix is kept as it is, and the level is the strongest that
-    %% fits into it: 4 rows of 3 columns hold 12 codewords, 4 of data and 8
-    %% of correction, which is level 2.
+    %% With both the level and the matrix left free, E.1 chooses level 2 for
+    %% these 3 data codewords.
+    ?assertEqual({157, 35}, shape(<<"Hello">>, #{})),
+    ?assertEqual(bar_pdf417:encode(<<"Hello">>, #{ecc_level => 2}),
+                 bar_pdf417:encode(<<"Hello">>, #{})),
+    %% A fully pinned matrix is kept as it is, and the automatic level is the
+    %% strongest that fits.  A 10×10 matrix holds level 5 for "Hello".
     ?assertEqual({140, 40}, shape(<<"Hello">>, #{rows => 4, columns => 3})),
-    %% One side pinned leaves the other free: 3 columns hold at most 270
-    %% codewords, so level 8 is out of reach and the strongest level that
-    %% still fits is 7, whose 260 codewords ask for 87 rows.
-    ?assertEqual({140, 455}, shape(<<"Hello">>, #{columns => 3})),
-    ?assertEqual({378, 40}, shape(<<"Hello">>, #{rows => 4})).
+    ?assertEqual(bar_pdf417:encode(<<"Hello">>,
+                                   #{rows => 10, columns => 10, ecc_level => 5}),
+                 bar_pdf417:encode(<<"Hello">>, #{rows => 10, columns => 10})),
+    %% If only one side is pinned the matrix is not fully known, so E.1 still
+    %% chooses level 2 and the other side is selected afterwards.
+    ?assertEqual({140, 40}, shape(<<"Hello">>, #{columns => 3})),
+    ?assertEqual({140, 40}, shape(<<"Hello">>, #{rows => 4})),
+    ?assertEqual(bar_pdf417:encode(<<"Hello">>, #{columns => 3, ecc_level => 2}),
+                 bar_pdf417:encode(<<"Hello">>, #{columns => 3})),
+    %% The boundaries of annex E.1, table E.1.  Two text characters make one
+    %% data codeword, so these requests have exactly the stated data size.
+    lists:foreach(fun({DataSize, Level}) ->
+                          Data = [{text, binary:copy(<<"A">>, 2 * DataSize)}],
+                          ?assertEqual(bar_pdf417:encode(Data, #{ecc_level => Level}),
+                                       bar_pdf417:encode(Data, #{}))
+                  end,
+                  [{40, 2}, {41, 3}, {160, 3},
+                   {161, 4}, {320, 4}, {321, 5}]).
 
 %% A matrix that cannot hold the symbol is said out loud, and so is a level
 %% the coder cannot build.
@@ -435,10 +451,9 @@ invalid_option(_Config) ->
 %% columns hold.
 accepted() ->
     [{<<"Hello">>, #{ecc_level => 2}, 157, 35},
-     %% With nothing pinned the strongest level is taken, and level 8 costs
-     %% 512 codewords: 43 rows of 12 columns are the smallest matrix for the
-     %% 516 of them.
-     {<<"Hello">>, #{}, 293, 235}].
+     %% With nothing pinned E.1 chooses level 2 for the 3 data codewords,
+     %% so this is the same 3×4 matrix as in the explicit-level case.
+     {<<"Hello">>, #{}, 157, 35}].
 
 %% The size of the symbol the coder reports, in modules.
 shape(Text, Options) ->

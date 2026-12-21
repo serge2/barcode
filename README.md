@@ -256,12 +256,12 @@ coder answers with a list of symbols here too, one per symbol of a set.
 
 ```erlang
 1> bar_pdf417:encode(<<"Hello, world!">>, #{}).
-[{582,110,<<0,0,0,...>>}]
+[{191,35,<<0,0,0,...>>}]
 ```
 
 | setting           | values        | default                              |
 |-------------------|---------------|--------------------------------------|
-| `ecc_level`       | 0..8          | the strongest for one symbol, 5 for a set |
+| `ecc_level`       | 0..8          | E.1 for a free matrix; strongest fit for a pinned matrix |
 | `rows`            | 3..90         | the smallest that fits               |
 | `columns`         | 1..30         | the smallest that fits               |
 | `row_height`      | modules, 3..100 | 5                                  |
@@ -273,17 +273,21 @@ coder answers with a list of symbols here too, one per symbol of a set.
 | `macro_timestamp` | integer       | not written                          |
 | `macro_checksum`  | `true`, `false` | `false`                            |
 
-The size and the protection are settled the way they are for a QR code:
-what you name is kept, what you leave out is chosen for you — the
-strongest error correction the symbol can still carry, and of the
-matrices that hold the data the smallest and the squarer one.  A matrix
-you pinned is never quietly enlarged: when the data does not fit into
-it, the coder says so instead of making the symbol bigger:
-`{too_small_matrix, {Rows, Columns}}` when the matrix is too small for
-the data at all, `{too_much_ecc, {Level, {Rows, Columns}}}` when the
-data would fit but the protection you named does not, and
-`{too_much_data, Count}` when nothing was pinned and the message is
-longer than any single symbol can hold.
+An explicitly named `ecc_level` is always kept.  If both `rows` and
+`columns` are given, the matrix is known and automatic error correction
+uses the strongest level that fits together with the data.  If either side
+is left free, the level is chosen from annex E.1, table E.1, according to
+the original data codewords: 1–40 gives level 2, 41–160 level 3, 161–320
+level 4, and 321–863 level 5.  The matrix is then chosen as the smallest
+and squarest one that holds the data, descriptor, control block and ECC.
+Above 863 data codewords E.1 gives no recommendation, so the strongest
+level that fits is used.  A matrix you pinned is never quietly enlarged:
+when the data does not fit into it, the coder says so instead of making
+the symbol bigger: `{too_small_matrix, {Rows, Columns}}` when the matrix
+is too small for the data at all, `{too_much_ecc, {Level, {Rows, Columns}}}`
+when the data would fit but the protection you named does not, and
+`{too_much_data, Count}` when no matrix can hold the message at the
+selected level.
 
 `row_height` and `quiet_zone` change the picture, not the code: a row of
 modules is drawn that many times, and the symbol is framed by that many

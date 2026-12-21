@@ -15,8 +15,8 @@
 %   sequence of table 8 right after the latch of the byte mode, asked for by
 %   a piece of the shape {byte, Eci, Data}
 %                                           - yes
-% Error correction, levels 0 to 8 (5.7.1), the level asked for by the caller
-%   or the strongest one that fits                                - yes
+% Error correction, levels 0 to 8 (5.7.1), the level asked for by the caller,
+%   or annex E.1 for a free matrix / strongest fit for a pinned one - yes
 % The matrix, the symbol length descriptor and the padding codewords
 %   (5.9.2)                                 - yes
 % The clusters, the row indicators, the start and the stop signs
@@ -50,8 +50,8 @@
 %                                           - yes
 % The matrix of a single symbol and its error correction level (4.5 d), 5.7):
 %   `rows` and `columns` pin the matrix, and either of them left out leaves
-%   the other one free; the level is the one that was asked for, or the
-%   strongest that fits when it was not
+%   the other one free; the level is the one asked for, the strongest fit for
+%   a pinned matrix, or the annex E.1 level when the matrix is free
 %                                           - yes
 % The height of a row and the quiet zone around the symbol (5.8.2, 5.8.3):
 %   the options `row_height' and `quiet_zone'
@@ -81,13 +81,13 @@
          add_row_indicators/6
         ]).
 
-%% The error correction level of 5.7.1: the levels 0..8, the strongest one
-%% the symbol can still carry when the caller did not name one.
+%% The error correction level of 5.7.1: the levels 0..8.  When it is not
+%% named, annex E.1 or the strongest fit is used according to the matrix.
 -type ecc_level() :: 0..8.
 
 -type options() :: #{
           structured => boolean(),  % 5.13 Macro PDF417, the default is false
-          ecc_level => ecc_level(), % 5.7.1: the default is the strongest
+          ecc_level => ecc_level(), % 5.7.1: automatic when not named
           rows => pos_integer(),    % 4.5 d) 1): 3..90 rows,
           columns => pos_integer(), % 4.5 d) 2): 1..30 columns.  Both are
           row_height => pos_integer(), % both are asked for in a set
@@ -1299,16 +1299,6 @@
 % correction codewords, 512 of them at the strongest level 8.
 -define(MAX_ECC_LEVEL, 8).
 
-% The level a set of symbols is cut to when the caller did not name one.  A
-% single symbol left free takes the strongest level its matrix can carry,
-% since the codewords of a matrix that the data does not fill would else go
-% unused; a set is different, because its matrix is named by the caller and
-% the coder is left to choose the number of symbols instead.  The strongest
-% level then buys the largest number of symbols out of the same message, and
-% a caller who wants it asks for it by name.  Level 5 is the middle of 5.7.1
-% that a set of documents is drawn at in practice.
--define(SET_ECC_LEVEL, 5).
-
 % The row height of 5.8.2, the default Y = 5X; the clause asks for Y >= 3X
 % only, and the coder keeps the same limit on the other side so that a
 % symbol of 90 rows stays a picture a caller can draw.
@@ -1323,9 +1313,9 @@
 -define(MIN_QUIET_ZONE, 2).
 -define(MAX_QUIET_ZONE, 100).
 
-% The defaults of the options: a single symbol (5.13), the strongest level
-% that fits (5.7.1), a matrix left free in both directions (4.5 d) and the
-% height and the quiet zone of 5.8.
+% The defaults of the options: a single symbol (5.13), automatic error
+% correction (5.7.1 and annex E.1), a matrix left free in both directions
+% (4.5 d) and the height and the quiet zone of 5.8.
 -define(DEFAULT_OPTS,
         #{
           structured => false,
@@ -1414,18 +1404,20 @@ set_size(Options) ->
 
 
 %% The matrix and the error correction level of one symbol: what the caller
-%% pinned, and what the coder settled on where he left it free.  The level is
-%% the one that was asked for, or the strongest of 5.7.1 the symbol can still
-%% carry; the matrix is the smallest the data fits into at that level, and of
-%% two matrices of the same number of modules the squarer one.  A matrix the
-%% caller pinned is never replaced: too small for the data and the correction,
-%% it is said out loud instead.
+%% pinned, and what the coder settled on where he left it free.  An explicit
+%% level is kept.  With a fully pinned matrix an automatic level is the
+%% strongest one that fits; with a free side the level comes from annex E.1
+%% and the matrix is then chosen to hold the data at that level.  Of two
+%% matrices of the same number of modules the squarer one is chosen.  A matrix
+%% the caller pinned is never replaced: too small for the data and the
+%% correction, it is said out loud instead.
 -spec plan(non_neg_integer(), non_neg_integer(), options()) -> plan() | no_return().
 plan(DataSize, ControlSize, Options) ->
     Candidates = [{-Level, Area, RowsNum + ColsNum, RowsNum, ColsNum, Level}
                   || RowsNum <- rows_to_try(maps:get(rows, Options, undefined)),
                      ColsNum <- columns_to_try(maps:get(columns, Options, undefined)),
-                     Level <- levels_to_try(maps:get(ecc_level, Options, undefined)),
+                     Level <- levels_to_try(maps:get(ecc_level, Options, undefined),
+                                            DataSize, Options),
                      Area <- [RowsNum * ColsNum],
                      fits(Area, DataSize, ControlSize, Level)],
     case lists:sort(Candidates) of
@@ -1450,10 +1442,35 @@ columns_to_try(undefined) -> lists:seq(1, ?MAX_COLS);
 columns_to_try(ColsNum) -> [ColsNum].
 
 
-%% The levels the search walks over, the strongest first, so that a level the
-%% caller did not name becomes the best one the symbol can still carry.
-levels_to_try(undefined) -> lists:seq(?MAX_ECC_LEVEL, 0, -1);
-levels_to_try(Level) -> [Level].
+%% The levels the search walks over.  A fully pinned matrix leaves the
+%% strongest-first search intact.  If either side is free, annex E.1 chooses
+%% the level from the data size and only that level is searched.  Above 863
+%% data codewords E.1 gives no recommendation; there the strongest-fitting
+%% search is kept so that a large message is not refused unnecessarily.
+-spec levels_to_try(ecc_level() | undefined, non_neg_integer(), options()) ->
+          [ecc_level()].
+levels_to_try(undefined, DataSize, Options) ->
+    case {maps:get(rows, Options, undefined),
+          maps:get(columns, Options, undefined)} of
+        {Rows, Columns} when Rows =/= undefined, Columns =/= undefined ->
+            lists:seq(?MAX_ECC_LEVEL, 0, -1);
+        _ ->
+            case recommended_ecc_level(DataSize) of
+                undefined -> lists:seq(?MAX_ECC_LEVEL, 0, -1);
+                Level -> [Level]
+            end
+    end;
+levels_to_try(Level, _DataSize, _Options) ->
+    [Level].
+
+%% Annex E.1, table E.1: the recommended minimum level for the number of
+%% original data codewords, before the length descriptor and padding.
+-spec recommended_ecc_level(non_neg_integer()) -> ecc_level() | undefined.
+recommended_ecc_level(DataSize) when DataSize =< 40 -> 2;
+recommended_ecc_level(DataSize) when DataSize =< 160 -> 3;
+recommended_ecc_level(DataSize) when DataSize =< 320 -> 4;
+recommended_ecc_level(DataSize) when DataSize =< 863 -> 5;
+recommended_ecc_level(_DataSize) -> undefined.
 
 
 %% Does a matrix of this area hold the data, the control block of a set, the
@@ -1539,22 +1556,11 @@ macro_symbols(Segments, Options) ->
     % every segment once it is used at all.
     Fields = macro_fields(Segments, Options),
     Bare = length(macro_block(0, true, FileId, segment_count_field(1))),
-    % 5.7.1: a set is cut to one level in all its symbols, since a set whose
-    % symbols correct a different number of errors is not a set.  The level is
-    % the one the caller named, or the level of a set — not the strongest the
-    % matrix can carry: the matrix here is named by the caller and the coder
-    % is left to choose the number of symbols, so the strongest level would
-    % buy the largest number of symbols out of the same message.  A matrix too
-    % small for the level of a set is cut to the strongest it does carry.
-    Level = case maps:get(ecc_level, Options, undefined) of
-                undefined ->
-                    #{ecc_level := Strongest} = plan(0, Bare + length(Fields), Options),
-                    min(?SET_ECC_LEVEL, Strongest);
-                Named ->
-                    Named
-            end,
-    #{ecc_level := Level} = plan(0, Bare + length(Fields),
-                                 Options#{ecc_level => Level}),
+    % A set uses one level in all its symbols.  Its matrix is pinned, so an
+    % automatic level is the strongest one that fits, just as for a single
+    % symbol; the data are packed afterwards and each symbol is planned again
+    % at that level.  A level named by the caller is kept by plan/3 as well.
+    #{ecc_level := Level} = plan(0, Bare + length(Fields), Options),
     Room = Rows * Columns - 1 - ecc_size(Level),
     FirstCapacity = Room - Bare - length(Fields),
     RestCapacity = Room - Bare,
