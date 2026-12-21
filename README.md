@@ -232,7 +232,8 @@ What the QR coder does, and does not do
   under the default interpretation of the standard — ISO/IEC 8859-1 — is
   written without an ECI header, which is what the standard asks for and
   keeps the symbol small.  To be read as UTF-8 or as a Cyrillic set, name
-  the interpretation: `#{eci => 26}`, or `{byte, Eci, Data}` for one segment.
+  the interpretation: `#{eci => 26}`, or `{byte, Eci, Data}` for one
+  segment; the numbers are listed in The ECI numbers.
 - The modes of an `auto` segment are chosen by a search over the boundaries
   of the character classes, which is a heuristic: the result is a valid and
   small symbol, but it is not promised to be the smallest one possible.  A
@@ -259,19 +260,20 @@ coder answers with a list of symbols here too, one per symbol of a set.
 [{191,35,<<0,0,0,...>>}]
 ```
 
-| setting           | values        | default                              |
-|-------------------|---------------|--------------------------------------|
-| `ecc_level`       | 0..8          | E.1 for a free matrix; strongest fit for a pinned matrix |
-| `rows`            | 3..90         | the smallest that fits               |
-| `columns`         | 1..30         | the smallest that fits               |
-| `row_height`      | modules, 3..100 | 5                                  |
-| `quiet_zone`      | modules, 2..100 | 10                                 |
-| `structured`      | `true`, `false` | `false`                            |
-| `macro_file_name` | binary        | not written                          |
-| `macro_sender`    | binary        | not written                          |
-| `macro_addressee` | binary        | not written                          |
-| `macro_timestamp` | integer       | not written                          |
-| `macro_checksum`  | `true`, `false` | `false`                            |
+| setting           | values          | default                              |
+|-------------------|-----------------|--------------------------------------|
+| `ecc_level`       | 0..8            | E.1 for a free matrix; strongest fit |
+|                   |                 | for a pinned matrix                  |
+| `rows`            | 3..90           | the smallest that fits               |
+| `columns`         | 1..30           | the smallest that fits               |
+| `row_height`      | modules, 3..100 | 5                                    |
+| `quiet_zone`      | modules, 2..100 | 10                                   |
+| `structured`      | `true`, `false` | `false`                              |
+| `macro_file_name` | binary          | not written                          |
+| `macro_sender`    | binary          | not written                          |
+| `macro_addressee` | binary          | not written                          |
+| `macro_timestamp` | integer         | not written                          |
+| `macro_checksum`  | `true`, `false` | `false`                              |
 
 An explicitly named `ecc_level` is always kept.  If both `rows` and
 `columns` are given, the matrix is known and automatic error correction
@@ -321,79 +323,8 @@ A piece may name the interpretation of its bytes — `{byte, Eci, Data}`,
 where `Eci` is a number of the registry, 0..811799.  The coder writes the
 ECI header of table 8 right after the latch of the byte mode; without a
 number the bytes are written without any header, which is what the
-standard asks for and keeps the symbol small.
-
-A piece may name the interpretation of its bytes — `{byte, Eci, Data}`,
-where `Eci` is a number of the registry, 0..811799.  The coder writes the
-ECI header of table 8 right after the latch of the byte mode; without a
-number the bytes are written without any header, which is what the
-standard asks for and keeps the symbol small.
-
-The ECI numbers of the common character sets
---------------------------------------------
-
-The registry is long, and the coder reads no part of it: it writes the
-number you gave it as the three sequences of table 8 — `927` followed by
-the number for 0..899, `926` and two codewords for 900..810899, `925` and
-one more for 810900..811799.  These are the numbers a reader expects for
-the sets a document is usually written in:
-
-| ECI  | the bytes mean                | note                                   |
-|------|-------------------------------|----------------------------------------|
-| 0    | the encoder's default set     | the old GLI 0, not for new applications |
-| 1    | the old GLI 1 set             | the same, kept for old readers          |
-| 2    | CP437                         | the preferred form of the old GLI 0     |
-| 3    | ISO/IEC 8859-1 (Latin-1)      | the default of PDF417, needs no header  |
-| 4    | ISO/IEC 8859-2 (Latin-2)     |                                       |
-| 5    | ISO/IEC 8859-3 (Latin-3)     |                                       |
-| 6    | ISO/IEC 8859-4 (Latin-4)     |                                       |
-| 7    | ISO/IEC 8859-5 (Cyrillic)    | annex ДБ.3 of the standard             |
-| 8    | ISO/IEC 8859-6 (Arabic)      |                                       |
-| 9    | ISO/IEC 8859-7 (Greek)       |                                       |
-| 10   | ISO/IEC 8859-8 (Hebrew)      |                                       |
-| 11   | ISO/IEC 8859-9 (Latin-5)     |                                       |
-| 12   | ISO/IEC 8859-10 (Latin-6)    |                                       |
-| 13   | ISO/IEC 8859-11 (Thai)       |                                       |
-| 15   | ISO/IEC 8859-13 (Latin-7)    |                                       |
-| 16   | ISO/IEC 8859-14 (Latin-8)    |                                       |
-| 17   | ISO/IEC 8859-15 (Latin-9)    |                                       |
-| 18   | ISO/IEC 8859-16 (Latin-10)   |                                       |
-| 20   | Shift JIS                     |                                       |
-| 21   | Windows-1250                  |                                       |
-| 22   | Windows-1251                  | the Cyrillic a Windows reader expects   |
-| 23   | Windows-1252                  |                                       |
-| 24   | Windows-1256 (Arabic)         |                                       |
-| 25   | UTF-16, big endian            |                                       |
-| 26   | UTF-8                         | the number to name for a UTF-8 text     |
-| 27   | ISO/IEC 646 (US-ASCII)        |                                       |
-| 28   | Big5                          |                                       |
-| 29   | GB/T 2312                     |                                       |
-| 30   | KS X 1001                     |                                       |
-| 31   | GBK                           |                                       |
-| 32   | GB 18030                      |                                       |
-| 33   | UTF-16, little endian         |                                       |
-| 34   | UTF-32, big endian            |                                       |
-| 35   | UTF-32                        |                                       |
-
-The bytes themselves are the coder's concern only as bytes: it does not
-convert a text from one set to another, and it does not check that the
-bytes you gave are legal in the set you named.  A text in UTF-8 is
-therefore given as it stands, with the number named:
-
-```erlang
-%% a Cyrillic text, read back as UTF-8
-bar_pdf417:encode([{byte, 26, unicode:characters_to_binary("Штрих-код")}], #{}).
-
-%% the same text in the Cyrillic of ISO/IEC 8859-5, whose bytes the caller
-%% has to provide — the coder does not recode
-bar_pdf417:encode([{byte, 7, <<16#C8, 16#E2, 16#E0, 16#D8, 16#E5,
-                               16#2D, 16#DA, 16#DE, 16#D4>>}], #{}).
-```
-
-A number outside 0..899 costs one codeword more than the short form: the
-ECI of UTF-8, 26, is written as the two codewords `927, 26`, while a
-number of the upper ranges, 13579 for instance, is written as the three
-`926, 14, 79`.
+standard asks for and keeps the symbol small.  The numbers of the common
+character sets are listed in The ECI numbers.
 
 A set of symbols: Macro PDF417
 ------------------------------
@@ -486,7 +417,45 @@ What the PDF417 coder does, and does not do
   the control block against the tables of the standard, and they may
   change without notice.
 
-Other codes have no settings yet.
+The ECI numbers
+---------------
+
+| ECI  | the bytes mean               | note                                        |
+|------|------------------------------|---------------------------------------------|
+| 0    | the encoder's default set    | the old GLI 0, not for new applications     |
+| 1    | the old GLI 1 set            | the same, kept for old readers              |
+| 2    | CP437                        | the preferred form of the old GLI 0         |
+| 3    | ISO/IEC 8859-1 (Latin-1)     | the default of both coders, needs no header |
+| 4    | ISO/IEC 8859-2 (Latin-2)     |                                             |
+| 5    | ISO/IEC 8859-3 (Latin-3)     |                                             |
+| 6    | ISO/IEC 8859-4 (Latin-4)     |                                             |
+| 7    | ISO/IEC 8859-5 (Cyrillic)    |                                             |
+| 8    | ISO/IEC 8859-6 (Arabic)      |                                             |
+| 9    | ISO/IEC 8859-7 (Greek)       |                                             |
+| 10   | ISO/IEC 8859-8 (Hebrew)      |                                             |
+| 11   | ISO/IEC 8859-9 (Latin-5)     |                                             |
+| 12   | ISO/IEC 8859-10 (Latin-6)    |                                             |
+| 13   | ISO/IEC 8859-11 (Thai)       |                                             |
+| 15   | ISO/IEC 8859-13 (Latin-7)    |                                             |
+| 16   | ISO/IEC 8859-14 (Latin-8)    |                                             |
+| 17   | ISO/IEC 8859-15 (Latin-9)    |                                             |
+| 18   | ISO/IEC 8859-16 (Latin-10)   |                                             |
+| 20   | Shift JIS                    |                                             |
+| 21   | Windows-1250                 |                                             |
+| 22   | Windows-1251                 | the Cyrillic a Windows reader expects       |
+| 23   | Windows-1252                 |                                             |
+| 24   | Windows-1256 (Arabic)        |                                             |
+| 25   | UTF-16, big endian           |                                             |
+| 26   | UTF-8                        | the number to name for a UTF-8 text         |
+| 27   | ISO/IEC 646 (US-ASCII)       |                                             |
+| 28   | Big5                         |                                             |
+| 29   | GB/T 2312                    |                                             |
+| 30   | KS X 1001                    |                                             |
+| 31   | GBK                          |                                             |
+| 32   | GB 18030                     |                                             |
+| 33   | UTF-16, little endian        |                                             |
+| 34   | UTF-32, big endian           |                                             |
+| 35   | UTF-32                       |                                             |
 
 Tests
 -----
