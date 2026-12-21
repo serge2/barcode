@@ -1,4 +1,4 @@
--module(bar_pdf417_SUITE).
+-module(pdf417_SUITE).
 
 %% The contract of one coder, PDF417: the shape of the symbol it reports for
 %% a text it takes, the picture its bitmap can be turned into, and the reason
@@ -75,7 +75,7 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Options, Width, Height}) ->
-              [Symbol] = bar_pdf417:encode(Text, Options),
+              [Symbol] = pdf417:encode(Text, Options),
               {ReportedWidth, ReportedHeight, Bitmap} = Symbol,
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width * Height, bit_size(Bitmap))
@@ -87,7 +87,7 @@ symbol_shape(_Config) ->
 png_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, Options, _Width, _Height}) ->
-              [Symbol] = bar_pdf417:encode(Text, Options),
+              [Symbol] = pdf417:encode(Text, Options),
               {W, H, Bitmap} = Symbol,
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
@@ -104,7 +104,7 @@ png_of_the_symbol(_Config) ->
 %% holds its data, whatever the level.
 incorrect_text(_Config) ->
     ?assertException(error, {too_much_data, _},
-                     bar_pdf417:encode(binary:copy(<<"Hello, world!">>, 200), #{})).
+                     pdf417:encode(binary:copy(<<"Hello, world!">>, 200), #{})).
 
 %% A segment of data the named mode cannot carry is refused too: the coder
 %% does not quietly slip it into another mode instead.
@@ -112,7 +112,7 @@ incorrect_segment(_Config) ->
     lists:foreach(
       fun(Segment) ->
               ?assertException(error, {incorrect_segment, _},
-                               bar_pdf417:encode([Segment], #{}))
+                               pdf417:encode([Segment], #{}))
       end,
       [{digit, <<"12a">>}, {digit, <<"1 2">>}, {text, <<"ab\x00c">>}]).
 
@@ -121,32 +121,32 @@ incorrect_segment(_Config) ->
 compaction_modes(_Config) ->
     %% 5.4.2, table 6: "PDF417" is the worked example of the standard.
     ?assertEqual([453, 178, 121, 239],
-                 bar_pdf417:segments_to_codewords([<<"PDF417">>])),
+                 pdf417:segments_to_codewords([<<"PDF417">>])),
     %% `auto' names the choice a bare binary already asks for: the coder picks
     %% the mode itself, so the two requests ask for the same codewords.
-    ?assertEqual(bar_pdf417:segments_to_codewords([<<"PDF417">>]),
-                 bar_pdf417:segments_to_codewords([{auto, <<"PDF417">>}])),
-    ?assertEqual(bar_pdf417:segments_to_codewords([<<"12345">>, <<"AB">>]),
-                 bar_pdf417:segments_to_codewords([{auto, <<"12345">>},
+    ?assertEqual(pdf417:segments_to_codewords([<<"PDF417">>]),
+                 pdf417:segments_to_codewords([{auto, <<"PDF417">>}])),
+    ?assertEqual(pdf417:segments_to_codewords([<<"12345">>, <<"AB">>]),
+                 pdf417:segments_to_codewords([{auto, <<"12345">>},
                                                    {auto, <<"AB">>}])),
     %% 5.4.4: the digit mode is latched by 902, the digits of a group of at
     %% most 44 carry a leading 1 and become base 900.
     ?assertEqual([902, 211, 358, 354, 304, 269, 753, 190],
-                 bar_pdf417:segments_to_codewords([{digit, <<"12345678901234567890">>}])),
+                 pdf417:segments_to_codewords([{digit, <<"12345678901234567890">>}])),
     %% A group of two digits is 112, and the text mode has to be latched back
     %% by 900: A and B are 0 and 1 of the alpha submode, 0*30 + 1 = 1.
     ?assertEqual([902, 112, 900, 1],
-                 bar_pdf417:segments_to_codewords([{digit, <<"12">>}, {text, <<"AB">>}])),
+                 pdf417:segments_to_codewords([{digit, <<"12">>}, {text, <<"AB">>}])),
     %% 5.4.3.1: one byte in the text mode is the shift 913 and the byte
     %% itself; six bytes are the latch 924 and five base 900 codewords.
     ?assertEqual([913, 65],
-                 bar_pdf417:segments_to_codewords([{byte, <<"A">>}])),
+                 pdf417:segments_to_codewords([{byte, <<"A">>}])),
     ?assertEqual([924, 163, 179, 507, 603, 522],
-                 bar_pdf417:segments_to_codewords([{byte, <<"abcdef">>}])),
+                 pdf417:segments_to_codewords([{byte, <<"abcdef">>}])),
     %% Bytes that are not a multiple of six go under the latch 901, one
     %% codeword each, and the digit mode is latched again after them.
     ?assertEqual([1, 89, 901, 0, 1, 2, 902, 222, 199],
-                 bar_pdf417:segments_to_codewords(
+                 pdf417:segments_to_codewords(
                    [{text, <<"ABC">>}, {byte, <<0, 1, 2>>}, {digit, <<"99999">>}])).
 
 %% The extended channel interpretation of 5.5: a byte piece may name the
@@ -157,37 +157,37 @@ compaction_modes(_Config) ->
 byte_eci(_Config) ->
     %% 900..810899: 926, the number div 900 - 1 and the number mod 900.
     ?assertEqual([901, 926, 14, 79, 65],
-                 bar_pdf417:segments_to_codewords([{byte, 13579, <<"A">>}])),
+                 pdf417:segments_to_codewords([{byte, 13579, <<"A">>}])),
     ?assertEqual([901, 926, 899, 899, 121],
-                 bar_pdf417:segments_to_codewords([{byte, 810899, <<"y">>}])),
+                 pdf417:segments_to_codewords([{byte, 810899, <<"y">>}])),
     %% 0..899: 927 and the number itself.
     ?assertEqual([901, 927, 3, 97, 98],
-                 bar_pdf417:segments_to_codewords([{byte, 3, <<"ab">>}])),
+                 pdf417:segments_to_codewords([{byte, 3, <<"ab">>}])),
     ?assertEqual([901, 927, 899, 121],
-                 bar_pdf417:segments_to_codewords([{byte, 899, <<"y">>}])),
+                 pdf417:segments_to_codewords([{byte, 899, <<"y">>}])),
     %% 810900..811799: 925 and the number without its first 810900.
     ?assertEqual([901, 925, 0, 121],
-                 bar_pdf417:segments_to_codewords([{byte, 810900, <<"y">>}])),
+                 pdf417:segments_to_codewords([{byte, 810900, <<"y">>}])),
     ?assertEqual([901, 925, 899, 121],
-                 bar_pdf417:segments_to_codewords([{byte, 811799, <<"y">>}])),
+                 pdf417:segments_to_codewords([{byte, 811799, <<"y">>}])),
     %% The interpretation does not change the byte mode itself: the same six
     %% bytes under the latch 924, only the sequence is inserted after it.
     ?assertEqual([924, 927, 5, 163, 179, 507, 603, 522],
-                 bar_pdf417:segments_to_codewords([{byte, 5, <<"abcdef">>}])),
+                 pdf417:segments_to_codewords([{byte, 5, <<"abcdef">>}])),
     %% A number outside the range of table 8 is refused, and a single byte
     %% keeps the latch instead of the shift 913, which has no room for the
     %% interpretation.
     ?assertError({incorrect_segment, {byte, -1, <<"A">>}},
-                 bar_pdf417:segments_to_codewords([{byte, -1, <<"A">>}])),
+                 pdf417:segments_to_codewords([{byte, -1, <<"A">>}])),
     ?assertError({incorrect_segment, {byte, 811800, <<"A">>}},
-                 bar_pdf417:segments_to_codewords([{byte, 811800, <<"A">>}])).
+                 pdf417:segments_to_codewords([{byte, 811800, <<"A">>}])).
 
 %% A message too big for one symbol comes back as a set of them, and every
 %% symbol of the set is a symbol of its own: the shape it reports matches the
 %% bitmap it carries.
 structured_set(_Config) ->
     Text = binary:copy(<<"The quick brown fox jumps over the lazy dog. ">>, 120),
-    Symbols = bar_pdf417:encode([{byte, Text}],
+    Symbols = pdf417:encode([{byte, Text}],
                                  #{structured => true, rows => 30, columns => 30}),
     ?assert(length(Symbols) > 1),
     lists:foreach(fun({Width, Height, Bitmap}) ->
@@ -200,18 +200,18 @@ structured_set(_Config) ->
     ?assertEqual(lists:duplicate(12, {599, 170}),
                  [{Width, Height} || {Width, Height, _} <- Symbols]),
     ?assertEqual(Symbols,
-                 bar_pdf417:encode([{byte, Text}],
+                 pdf417:encode([{byte, Text}],
                                    #{structured => true, rows => 30, columns => 30,
                                      ecc_level => 8})),
     %% A message that fits into one symbol still comes back as a set of one.
-    ?assertEqual(1, length(bar_pdf417:encode([<<"Hello">>],
+    ?assertEqual(1, length(pdf417:encode([<<"Hello">>],
                                              #{structured => true, rows => 6, columns => 4}))),
     %% A level the caller named is kept, and the same message at a weaker
     %% level takes fewer symbols.  For this 10×10 matrix the strongest level
     %% that fits is 5, so the automatic and explicit level-5 sets coincide.
     Long = binary:copy(<<"x">>, 1000),
     Count = fun(Extra) ->
-                    length(bar_pdf417:encode([Long],
+                    length(pdf417:encode([Long],
                                              maps:merge(#{structured => true,
                                                           rows => 10, columns => 10},
                                                         Extra)))
@@ -226,21 +226,21 @@ structured_size_required(_Config) ->
     lists:foreach(
       fun(Options) ->
               ?assertError({missing_option, _},
-                           bar_pdf417:encode([<<"Hello">>], Options#{structured => true}))
+                           pdf417:encode([<<"Hello">>], Options#{structured => true}))
       end,
       [#{}, #{rows => 3}, #{columns => 3}]),
     %% The options are a map; a list where a map was asked for names its own
     %% shape instead of the badmap of maps:fold.
-    ?assertError({invalid_options, []}, bar_pdf417:encode([<<"Hello">>], [])),
+    ?assertError({invalid_options, []}, pdf417:encode([<<"Hello">>], [])),
     lists:foreach(
       fun(Options) ->
-              ?assertError({invalid_option, _, _}, bar_pdf417:encode([<<"Hello">>], Options))
+              ?assertError({invalid_option, _, _}, pdf417:encode([<<"Hello">>], Options))
       end,
       [#{rows => 2, columns => 3}, #{rows => 91, columns => 3},
        #{rows => 3, columns => 0}, #{rows => 3, columns => 31}]),
     %% A matrix too small for the data of the set is said so.
     ?assertError({too_small_matrix, {3, 3}},
-                 bar_pdf417:encode([{byte, binary:copy(<<"x">>, 100)}],
+                 pdf417:encode([{byte, binary:copy(<<"x">>, 100)}],
                                    #{structured => true, rows => 3, columns => 3})).
 
 %% The level a single symbol is cut at and the matrix that holds it.  With a
@@ -267,26 +267,26 @@ ecc_level_of_the_symbol(_Config) ->
     %% With both the level and the matrix left free, E.1 chooses level 2 for
     %% these 3 data codewords.
     ?assertEqual({157, 35}, shape(<<"Hello">>, #{})),
-    ?assertEqual(bar_pdf417:encode(<<"Hello">>, #{ecc_level => 2}),
-                 bar_pdf417:encode(<<"Hello">>, #{})),
+    ?assertEqual(pdf417:encode(<<"Hello">>, #{ecc_level => 2}),
+                 pdf417:encode(<<"Hello">>, #{})),
     %% A fully pinned matrix is kept as it is, and the automatic level is the
     %% strongest that fits.  A 10×10 matrix holds level 5 for "Hello".
     ?assertEqual({140, 40}, shape(<<"Hello">>, #{rows => 4, columns => 3})),
-    ?assertEqual(bar_pdf417:encode(<<"Hello">>,
+    ?assertEqual(pdf417:encode(<<"Hello">>,
                                    #{rows => 10, columns => 10, ecc_level => 5}),
-                 bar_pdf417:encode(<<"Hello">>, #{rows => 10, columns => 10})),
+                 pdf417:encode(<<"Hello">>, #{rows => 10, columns => 10})),
     %% If only one side is pinned the matrix is not fully known, so E.1 still
     %% chooses level 2 and the other side is selected afterwards.
     ?assertEqual({140, 40}, shape(<<"Hello">>, #{columns => 3})),
     ?assertEqual({140, 40}, shape(<<"Hello">>, #{rows => 4})),
-    ?assertEqual(bar_pdf417:encode(<<"Hello">>, #{columns => 3, ecc_level => 2}),
-                 bar_pdf417:encode(<<"Hello">>, #{columns => 3})),
+    ?assertEqual(pdf417:encode(<<"Hello">>, #{columns => 3, ecc_level => 2}),
+                 pdf417:encode(<<"Hello">>, #{columns => 3})),
     %% The boundaries of annex E.1, table E.1.  Two text characters make one
     %% data codeword, so these requests have exactly the stated data size.
     lists:foreach(fun({DataSize, Level}) ->
                           Data = [{text, binary:copy(<<"A">>, 2 * DataSize)}],
-                          ?assertEqual(bar_pdf417:encode(Data, #{ecc_level => Level}),
-                                       bar_pdf417:encode(Data, #{}))
+                          ?assertEqual(pdf417:encode(Data, #{ecc_level => Level}),
+                                       pdf417:encode(Data, #{}))
                   end,
                   [{40, 2}, {41, 3}, {160, 3},
                    {161, 4}, {320, 4}, {321, 5}]).
@@ -296,26 +296,26 @@ ecc_level_of_the_symbol(_Config) ->
 matrix_and_level_errors(_Config) ->
     %% The data of 100 bytes does not fit into 9 modules at any level.
     ?assertError({too_small_matrix, {3, 3}},
-                 bar_pdf417:encode([{byte, binary:copy(<<"x">>, 100)}],
+                 pdf417:encode([{byte, binary:copy(<<"x">>, 100)}],
                                    #{rows => 3, columns => 3})),
     %% The same matrix is big enough for the data of "Hello" but not for the
     %% correction of level 3, which costs 16 codewords.
     ?assertError({too_much_ecc, {3, {3, 3}}},
-                 bar_pdf417:encode(<<"Hello">>,
+                 pdf417:encode(<<"Hello">>,
                                    #{rows => 3, columns => 3, ecc_level => 3})),
     %% 4.5 d) 3): a symbol is at most 928 codewords, and 90 rows of 30
     %% columns are 2700 of them.
     ?assertError({too_big_matrix, {90, 30}},
-                 bar_pdf417:encode(<<"Hello">>, #{rows => 90, columns => 30})),
+                 pdf417:encode(<<"Hello">>, #{rows => 90, columns => 30})),
     %% 5.7.1: the levels go up to 8, whose correction costs 512 codewords,
     %% and a matrix that small cannot hold them.
     ?assertError({too_much_ecc, {8, {10, 10}}},
-                 bar_pdf417:encode(<<"Hello">>,
+                 pdf417:encode(<<"Hello">>,
                                    #{rows => 10, columns => 10, ecc_level => 8})),
     %% A level outside the levels of 5.7.1 is not an option at all.
     lists:foreach(fun(Level) ->
                           ?assertError({invalid_option, ecc_level, Level},
-                                       bar_pdf417:encode(<<"Hello">>,
+                                       pdf417:encode(<<"Hello">>,
                                                          #{ecc_level => Level}))
                   end,
                   [-1, 9, high]).
@@ -328,7 +328,7 @@ matrix_and_level_errors(_Config) ->
 %% row of at least three modules, 5.8.3 for a zone of at least two.
 row_height_and_quiet_zone(_Config) ->
     Shape = fun(RowHeight, Zone) ->
-                    [{W, H, Bitmap}] = bar_pdf417:encode(
+                    [{W, H, Bitmap}] = pdf417:encode(
                                          <<"Hello">>,
                                          #{rows => 3, columns => 3,
                                            row_height => RowHeight,
@@ -346,9 +346,9 @@ row_height_and_quiet_zone(_Config) ->
     ?assertEqual({180, 75}, Shape(5, 30)),
     % Below the two minimums the option is refused.
     ?assertError({invalid_option, row_height, 2},
-                 bar_pdf417:encode(<<"Hello">>, #{row_height => 2})),
+                 pdf417:encode(<<"Hello">>, #{row_height => 2})),
     ?assertError({invalid_option, quiet_zone, 1},
-                 bar_pdf417:encode(<<"Hello">>, #{quiet_zone => 1})).
+                 pdf417:encode(<<"Hello">>, #{quiet_zone => 1})).
 
 %% The optional fields of the control block, H.1.  Every field opens with 923
 %% and the designator of its own, and carries its data in the compaction the
@@ -357,40 +357,40 @@ row_height_and_quiet_zone(_Config) ->
 %% and for the checksum.  The example of H.4 asks for the sender "CEN BE".
 macro_optional_fields(_Config) ->
     Segments = [{text, <<"ABC">>}],
-    ?assertEqual([], bar_pdf417:macro_fields(Segments, #{})),
+    ?assertEqual([], pdf417:macro_fields(Segments, #{})),
     ?assertEqual([923, 0, 158, 334],
-                 bar_pdf417:macro_fields(Segments, #{macro_file_name => <<"FILE">>})),
+                 pdf417:macro_fields(Segments, #{macro_file_name => <<"FILE">>})),
     ?assertEqual([923, 3, 64, 416, 34],
-                 bar_pdf417:macro_fields(Segments, #{macro_sender => <<"CEN BE">>})),
+                 pdf417:macro_fields(Segments, #{macro_sender => <<"CEN BE">>})),
     %% A sender of digits stays in the digit mode of the table, and the time
     %% of H.1 is a number of that mode too.
     ?assertEqual([923, 3, 1, 223],
-                 bar_pdf417:macro_fields(Segments, #{macro_sender => <<"123">>})),
+                 pdf417:macro_fields(Segments, #{macro_sender => <<"123">>})),
     ?assertEqual([923, 2, 124, 745],
-                 bar_pdf417:macro_fields(Segments, #{macro_timestamp => 12345})),
+                 pdf417:macro_fields(Segments, #{macro_timestamp => 12345})),
     %% The checksum of H.1 is the CRC-16 of the whole message, two codewords
     %% of the digit mode.
     ?assertEqual([923, 6, 156, 782],
-                 bar_pdf417:macro_fields(Segments, #{macro_checksum => true})),
+                 pdf417:macro_fields(Segments, #{macro_checksum => true})),
     %% The fields follow one another in the order of their designators, and
     %% H.2.4 keeps the terminator of the last symbol at the very end, after
     %% them all.
     ?assertEqual([923, 0, 158, 334, 923, 2, 124, 745, 923, 3, 64, 416, 34,
                   923, 4, 64, 416, 34, 923, 6, 156, 782],
-                 bar_pdf417:macro_fields(
+                 pdf417:macro_fields(
                    Segments,
                    #{macro_file_name => <<"FILE">>, macro_timestamp => 12345,
                      macro_sender => <<"CEN BE">>, macro_addressee => <<"CEN BE">>,
                      macro_checksum => true})),
     ?assertEqual([928, 111, 103, 17, 53, 923, 1, 111, 104, 923, 3, 64, 416, 34, 922],
-                 bar_pdf417:macro_block(3, true, [17, 53],
+                 pdf417:macro_block(3, true, [17, 53],
                                         [923, 1, 111, 104, 923, 3, 64, 416, 34])),
     %% An option that is not a text, not a number of the right kind, is an
     %% invalid option.
     ?assertError({invalid_option, macro_sender, 3},
-                 bar_pdf417:encode(<<"Hello">>, #{macro_sender => 3})),
+                 pdf417:encode(<<"Hello">>, #{macro_sender => 3})),
     ?assertError({invalid_option, macro_timestamp, <<"now">>},
-                 bar_pdf417:encode(<<"Hello">>, #{macro_timestamp => <<"now">>})).
+                 pdf417:encode(<<"Hello">>, #{macro_timestamp => <<"now">>})).
 
 %% The row indicators of 5.11.3: the two codewords that stand next to the
 %% start and the stop sign of every row carry the number of the row, the
@@ -413,7 +413,7 @@ row_indicators(_Config) ->
     ?assertEqual({899, 896}, indicators(2, 90, 30, 90, Level)).
 
 indicators(Cluster, RowNumber, Columns, Rows, Level) ->
-    [Left | Rest] = bar_pdf417:add_row_indicators(Cluster, RowNumber, [0],
+    [Left | Rest] = pdf417:add_row_indicators(Cluster, RowNumber, [0],
                                                   Columns, Rows, Level),
     {Left, lists:last(Rest)}.
 
@@ -425,16 +425,16 @@ indicators(Cluster, RowNumber, Columns, Rows, Level) ->
 %% the set closes with the terminator 922.
 macro_block(_Config) ->
     ?assertEqual([928, 111, 100, 17, 53, 923, 1, 111, 104],
-                 bar_pdf417:macro_control_block(0, 4, false, [17, 53])),
+                 pdf417:macro_control_block(0, 4, false, [17, 53])),
     ?assertEqual([928, 111, 103, 17, 53, 923, 1, 111, 104, 922],
-                 bar_pdf417:macro_control_block(3, 4, true, [17, 53])).
+                 pdf417:macro_control_block(3, 4, true, [17, 53])).
 
 %% An option the coder does not know, or a value it does not take, is said
 %% out loud instead of being passed over.
 invalid_option(_Config) ->
     lists:foreach(fun(Options) ->
                           ?assertError({invalid_option, _, _},
-                                       bar_pdf417:encode([<<"Hello">>], Options))
+                                       pdf417:encode([<<"Hello">>], Options))
                   end,
                   [#{structured => yes}, #{quiet_zone_size => 4}]).
 
@@ -457,5 +457,5 @@ accepted() ->
 
 %% The size of the symbol the coder reports, in modules.
 shape(Text, Options) ->
-    [{Width, Height, _} | _] = bar_pdf417:encode(Text, Options),
+    [{Width, Height, _} | _] = pdf417:encode(Text, Options),
     {Width, Height}.

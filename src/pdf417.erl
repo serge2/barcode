@@ -1,4 +1,4 @@
--module(bar_pdf417).
+-module(pdf417).
 
 % The generator of PDF417 bar code symbologies
 % Based on "ГОСТ ISO/IEC 15438-2018 (ISO/IEC 15438:2015)"

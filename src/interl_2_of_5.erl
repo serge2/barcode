@@ -1,4 +1,4 @@
--module(bar_interl_2_of_5_crc).
+-module(interl_2_of_5).
 
 -export([
          encode/2
@@ -33,7 +33,7 @@ encode(Text, _Options) ->
     Chars = string:to_graphemes(Text),
     length(Chars) >= 1 orelse error(incorrect_text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
-    PadChars = if length(Chars) rem 2 == 1 -> Chars;
+    PadChars = if length(Chars) rem 2 == 0 -> Chars;
                   true -> [$0 | Chars]
                end,
     Bitstring = loop(PadChars, [], gen_code(?START_SCHEMA)),
@@ -49,15 +49,8 @@ loop([Ch1, Ch2 | Rest], Values, BinAcc) ->
     CodeBits = gen_code(merge_schemas(Schema1, Schema2)),
     loop(Rest, [Value2, Value1 | Values], <<BinAcc/bits, CodeBits/bits>>);
 
-loop([Ch1] = _Chars, Values, BinAcc) ->
-    Value1 = value(Ch1, ?CHARSET),
-    NewValues = [Value1 | Values],
-    CheckSum = calc_check_sum(NewValues),
-    Schema1 = translate(Value1),
-    Schema2 = translate(CheckSum),
-    CodeBits = gen_code(merge_schemas(Schema1, Schema2)),
-    add_quiet_zone(<<BinAcc/bits, CodeBits/bits, (gen_code(?STOP_SCHEMA))/bits>>, ?QUIET_ZONE_SIZE).
-
+loop([] = _Chars, _Values, BinAcc) ->
+    add_quiet_zone(<<BinAcc/bits, (gen_code(?STOP_SCHEMA))/bits>>, ?QUIET_ZONE_SIZE).
 
 merge_schemas(Schema1, Schema2) ->
     lists:foldr(fun({W1, W2}, Acc) -> [W1, W2| Acc] end, [], lists:zip(Schema1, Schema2)).
@@ -73,13 +66,6 @@ gen(0, w) -> <<2#000:3>>;
 gen(1, n) -> <<1:1>>;
 gen(1, w) -> <<2#111:3>>.
 
-
--spec calc_check_sum(Values :: list(non_neg_integer())) -> CheckSum :: non_neg_integer().
-calc_check_sum(Values) ->
-    {_, Sum} = lists:foldl(fun(Value, {Odd, Sum}) ->
-                                  {not Odd, Sum + if Odd -> Value * 3; true -> Value end}
-                           end, {true, 0}, Values),
-    (10 - Sum rem 10) rem 10.
 
 -spec value(Char :: integer(), CharSet :: list(integer())) -> Value :: non_neg_integer().
 value(Char, CharSet) ->

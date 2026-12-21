@@ -1,4 +1,4 @@
--module(bar_upc_a).
+-module(upc_a).
 
 -export([
          encode/2

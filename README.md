@@ -38,11 +38,11 @@ its size and with the picture itself; the writer turns that into a file.
 
 ```erlang
 %% a code128 symbol of a text, as a bitmap of 198 by 30 modules
-1> bar_code128:encode(<<"Hello, world!">>, #{}).
+1> code128:encode(<<"Hello, world!">>, #{}).
 {198,30,<<0,52,...>>}
 
 %% painted into a png file
-3> {W,H,B} = bar_code128:encode(<<"Hello, world!">>, #{}),
+3> {W,H,B} = code128:encode(<<"Hello, world!">>, #{}),
 3> png:save("code128.png", W, H, B, grayscale, 1).
 ok
 ```
@@ -52,7 +52,7 @@ the list of the symbols its text is carried by — one symbol when the text
 fits into one, more than one when it is carried by a set:
 
 ```erlang
-1> bar_qrcode:encode(<<"123456">>, #{ecc_level => l}).
+1> qrcode:encode(<<"123456">>, #{ecc_level => l}).
 [{29,29,<<0,12,...>>}]
 ```
 
@@ -89,7 +89,7 @@ from what you asked for.
 
 ```erlang
 %% several symbols of 41 by 41 modules, in the order of the set
-Symbols = bar_qrcode:encode(LongText, #{structured => true, version => 4}),
+Symbols = qrcode:encode(LongText, #{structured => true, version => 4}),
 [list(png:save("qr" ++ integer_to_list(N) ++ ".png", W, H, B, grayscale, 1))
  || {N, {W,H,B}} <- lists:zip(lists:seq(1, length(Symbols)), Symbols)].
 ```
@@ -151,16 +151,16 @@ Examples of the modes and their combinations:
 
 ```erlang
 %% a plain text: one auto segment, the coder chooses the modes
-[{W, H, B}] = bar_qrcode:encode(<<"Order 42, ship by Dec 31">>, #{}).
+[{W, H, B}] = qrcode:encode(<<"Order 42, ship by Dec 31">>, #{}).
 
 %% the modes you name yourself, mixed in one message
-bar_qrcode:encode([{numeric,      <<"4006381333931">>},
+qrcode:encode([{numeric,      <<"4006381333931">>},
                    {alphanumeric, <<"ABC-123">>},
                    {byte,         <<0, 255>>}],
                   #{ecc_level => m}).
 
 %% auto, where the coder switches the mode at a boundary of the classes
-bar_qrcode:encode([{auto, <<"AB1234567890AB">>}], #{}).
+qrcode:encode([{auto, <<"AB1234567890AB">>}], #{}).
 
 %% GS1 (11.3): the message itself — the data elements divided by the GS
 %% character, the way a reader hands them back, and the 0101 header at the
@@ -172,24 +172,24 @@ Gtin   = <<"0104012345600003">>,
 Date   = <<"17261231">>,
 Batch  = <<"10ABC123">>,
 Serial = <<"21XY7">>,
-bar_qrcode:encode(<<Gtin/binary, Date/binary, Batch/binary, 16#1D, Serial/binary>>,
+qrcode:encode(<<Gtin/binary, Date/binary, Batch/binary, 16#1D, Serial/binary>>,
                   #{format => gs1}).
 
 %% AIM application specifications: the second position, the mode 1001 and
 %% the application indicator — a number 0..99 or a letter of the Latin
 %% alphabet, the latter coded as its ASCII value plus 100.  The separators
 %% of an AIM message are folded into the data as in GS1
-bar_qrcode:encode(<<"AB12", 16#1D, "CD34">>, #{format => {aim, 37}}).
+qrcode:encode(<<"AB12", 16#1D, "CD34">>, #{format => {aim, 37}}).
 
 %% the interpretation of the byte data: the default of QR is ECI 3,
 %% ISO/IEC 8859-1, and needs no header; a set of the registry is named by
 %% its number — ECI 7, for instance, is the Cyrillic set of annex DA of
 %% the standard, and the bytes have to be in that set already
-bar_qrcode:encode([{byte, CyrillicIn8859_5}], #{eci => 7}).
+qrcode:encode([{byte, CyrillicIn8859_5}], #{eci => 7}).
 
 %% a long GS1 message as a set: every symbol of the set carries the format
 %% marker, and the parts agree on the parity byte of the set
-bar_qrcode:encode(LongGs1Message, #{format => gs1, structured => true,
+qrcode:encode(LongGs1Message, #{format => gs1, structured => true,
                                     version => 4}).
 ```
 
@@ -256,7 +256,7 @@ A PDF417 symbol is a rectangle of rows and columns of codewords; the
 coder answers with a list of symbols here too, one per symbol of a set.
 
 ```erlang
-1> bar_pdf417:encode(<<"Hello, world!">>, #{}).
+1> pdf417:encode(<<"Hello, world!">>, #{}).
 [{191,35,<<0,0,0,...>>}]
 ```
 
@@ -308,15 +308,15 @@ the same.
 
 ```erlang
 %% digits packed three into a codeword, the latch 902 in front of them
-bar_pdf417:encode([{digit, <<"1234567890">>}], #{}).
+pdf417:encode([{digit, <<"1234567890">>}], #{}).
 
 %% bytes under an interpretation: the latch 901, the ECI header of 5.5.3
 %% (927 for a number below 1000, 926 and 925 for longer ones), then the
 %% bytes themselves
-bar_pdf417:encode([{byte, 26, <<"a">>}], #{}).
+pdf417:encode([{byte, 26, <<"a">>}], #{}).
 
 %% text, the four submodes of 5.4.2 with their latches and shifts
-bar_pdf417:encode([{text, <<"Order 42, ship by Dec 31">>}], #{ecc_level => 4}).
+pdf417:encode([{text, <<"Order 42, ship by Dec 31">>}], #{ecc_level => 4}).
 ```
 
 A piece may name the interpretation of its bytes — `{byte, Eci, Data}`,
@@ -346,7 +346,7 @@ the strongest it does carry.
 
 ```erlang
 %% several symbols, in the order of the set
-Symbols = bar_pdf417:encode(LongText, #{structured => true,
+Symbols = pdf417:encode(LongText, #{structured => true,
                                         rows => 10, columns => 10}),
 [lists:foreach(fun({N, {W,H,B}}) ->
      png:save("part" ++ integer_to_list(N) ++ ".png", W, H, B, grayscale, 1)
@@ -373,7 +373,7 @@ The library writes the ones you name:
 
 ```erlang
 %% a set whose symbols say what file they belong to and who sent it
-bar_pdf417:encode([{text, <<"Hello, world!">>}],
+pdf417:encode([{text, <<"Hello, world!">>}],
                   #{structured => true, rows => 10, columns => 10,
                     macro_file_name => <<"HELLO.TXT">>,
                     macro_sender    => <<"CEN BE">>,

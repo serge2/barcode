@@ -1,6 +1,6 @@
--module(bar_std_2_of_5_crc_SUITE).
+-module(ean_8_SUITE).
 
-%% The contract of one coder, standard 2 of 5 with a check digit: the shape of the symbol it reports for
+%% The contract of one coder, EAN-8: the shape of the symbol it reports for
 %% a text it takes, the picture its bitmap can be turned into, and the reason
 %% it answers with for a text it does not take.  How the bars of the symbol
 %% are laid out is the business of the tables of the symbology and is not
@@ -51,7 +51,7 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {ReportedWidth, ReportedHeight, Bitmap} = bar_std_2_of_5_crc:encode(Text, #{}),
+              {ReportedWidth, ReportedHeight, Bitmap} = ean_8:encode(Text, #{}),
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width * Height, bit_size(Bitmap))
       end,
@@ -62,7 +62,7 @@ symbol_shape(_Config) ->
 png_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {W, H, Bitmap} = bar_std_2_of_5_crc:encode(Text, #{}),
+              {W, H, Bitmap} = ean_8:encode(Text, #{}),
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),
@@ -74,9 +74,9 @@ png_of_the_symbol(_Config) ->
 
 %% A text the symbology does not take is refused: the coder does not quietly
 %% encode something that looks like the code but says something else.  Here
-%% the code takes digits only.
+%% seven digits are expected, six were given.
 incorrect_text(_Config) ->
-    ?assertException(error, incorrect_text, bar_std_2_of_5_crc:encode(<<"12A4">>, #{})).
+    ?assertException(error, incorrect_text, ean_8:encode(<<"000000">>, #{})).
 
 %%%===================================================================
 %%% The texts of this coder
@@ -84,4 +84,4 @@ incorrect_text(_Config) ->
 
 %% {Text, Width, Height}.
 accepted() ->
-    [{<<"1234">>, 106, 30}].
+    [{<<"0000000">>, 87, 30}].

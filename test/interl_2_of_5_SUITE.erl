@@ -1,4 +1,4 @@
--module(bar_interl_2_of_5_crc_SUITE).
+-module(interl_2_of_5_SUITE).
 -compile(export_all).
 
 %% Test server callbacks
@@ -52,36 +52,35 @@ all() ->
 
 -spec test_odd_length_value(Config::[tuple()]) -> term().
 test_odd_length_value(_Config) ->
-    %% For odd-length values only the checksum digit is appended to the end
-    assert_pattern(bar_interl_2_of_5_crc:encode(<<"0">>, #{}),
-                     <<2#101010101110001110001011101:27>>),
-    assert_pattern(bar_interl_2_of_5_crc:encode(<<"012">>, #{}),
+    %% For odd-length values only the zero-digit is prepended
+    assert_pattern(interl_2_of_5:encode(<<"1">>, #{}),
+                     <<2#101010001011101110100011101:27>>),
+    assert_pattern(interl_2_of_5:encode(<<"123">>, #{}),
                      <<2#101010001011101110100010001110001010111011101:45>>),
-    assert_pattern(bar_interl_2_of_5_crc:encode(<<"01234">>, #{}),
-                     <<2#101010001011101110100010001110001010111010001011101000111011101:63>>),
-    assert_pattern(bar_interl_2_of_5_crc:encode(<<"01234567890">>, #{}),
-                     <<2#101010001011101110100010001110001010111010001011100010111010111011101000100011101000101110001010001011100011101011101:117>>).
+    assert_pattern(interl_2_of_5:encode(<<"12345">>, #{}),
+                     <<2#101010001011101110100010001110001010111010001011100010111011101:63>>),
+    assert_pattern(interl_2_of_5:encode(<<"123456789">>, #{}),
+                     <<2#101010001011101110100010001110001010111010001011100010111010111011101000100011101000101110001011101:99>>).
 
 
 -spec test_even_length_value(Config::[tuple()]) -> term().
 test_even_length_value(_Config) ->
-    %% Even length gets a leading zero and a trailing checksum digit
-    assert_pattern(bar_interl_2_of_5_crc:encode(<<"01">>, #{}),
-                     <<2#101010101110001110001011101010100011100011101:45>>),
-    assert_pattern(bar_interl_2_of_5_crc:encode(<<"0123">>, #{}),
-                     <<2#101010101110001110001011101000101011100011101110001000101011101:63>>),
-    assert_pattern(bar_interl_2_of_5_crc:encode(<<"012345">>, #{}),
-                     <<2#101010101110001110001011101000101011100011101110100010100011101011101000100011101:81>>),
-    assert_pattern(bar_interl_2_of_5_crc:encode(<<"0123456789">>, #{}),
-                     <<2#101010101110001110001011101000101011100011101110100010100011101000111000101010001010111000111010001110100011101011101:117>>).
+    %% Even-length values encoded as is
+    assert_pattern(interl_2_of_5:encode(<<"12">>, #{}),
+                     <<2#101011101000101011100011101:27>>),
+    assert_pattern(interl_2_of_5:encode(<<"1234">>, #{}),
+                     <<2#101011101000101011100011101110100010100011101:45>>),
+    assert_pattern(interl_2_of_5:encode(<<"123456">>, #{}),
+                     <<2#101011101000101011100011101110100010100011101000111000101011101:63>>),
+    assert_pattern(interl_2_of_5:encode(<<"1234567890">>, #{}),
+                     <<2#101011101000101011100011101110100010100011101000111000101010001010111000111010111010001110001011101:99>>).
 
 -spec test_incorrect_text(Config::[tuple()]) -> term().
 test_incorrect_text(_Config) ->
     % Zero-length text
-    ?assertError(incorrect_text, bar_interl_2_of_5_crc:encode(<<>>, #{})),
+    ?assertError(incorrect_text, interl_2_of_5:encode(<<>>, #{})),
     % Out of the charset
-    ?assertError(incorrect_text, bar_interl_2_of_5_crc:encode(<<"A0123">>, #{})).
-
+    ?assertError(incorrect_text, interl_2_of_5:encode(<<"A0123">>, #{})).
 %%%===================================================================
 %%% Helpers
 %%%===================================================================

@@ -1,4 +1,4 @@
--module(bar_code128).
+-module(code128).
 
 -export([
          encode/2

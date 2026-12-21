@@ -1,4 +1,4 @@
--module(bar_interl_2_of_5).
+-module(itf_14).
 
 -export([
          encode/2
@@ -25,21 +25,23 @@
 
 -define(HEIGHT, 30).
 -define(QUIET_ZONE_SIZE, 10).
+-define(BEARER_ZONE_SIZE, 5).
 
 -spec encode(Text, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
   Text :: binary(), Options :: options(), Width::pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
 encode(Text, _Options) ->
     Chars = string:to_graphemes(Text),
-    length(Chars) >= 1 orelse error(incorrect_text),
+    length(Chars) == 14 orelse error(incorrect_text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
-    PadChars = if length(Chars) rem 2 == 0 -> Chars;
-                  true -> [$0 | Chars]
-               end,
-    Bitstring = loop(PadChars, [], gen_code(?START_SCHEMA)),
-    Width = bit_size(Bitstring),
-    Height = ?HEIGHT,
-    {Width, Height, list_to_bitstring(lists:duplicate(Height, Bitstring))}.
+    Bitstring = loop(Chars, [], gen_code(?START_SCHEMA)),
+    BitstringWithBearerZone = <<-1:?BEARER_ZONE_SIZE, Bitstring/bits, -1:?BEARER_ZONE_SIZE>>,
+    Width = bit_size(BitstringWithBearerZone),
+    BearerZone = list_to_bitstring(lists:duplicate(?BEARER_ZONE_SIZE, <<-1:Width>>)),
+    CentralZone = list_to_bitstring(lists:duplicate(?HEIGHT, BitstringWithBearerZone)),
+    Bitmap = <<BearerZone/bits, CentralZone/bits, BearerZone/bits>>,
+    Height = ?HEIGHT + ?BEARER_ZONE_SIZE * 2,
+    {Width, Height, Bitmap}.
 
 loop([Ch1, Ch2 | Rest], Values, BinAcc) ->
     Value1 = value(Ch1, ?CHARSET),
@@ -87,3 +89,4 @@ is_member(Char, CharSet) ->
 -spec add_quiet_zone(bitstring(), non_neg_integer()) -> bitstring().
 add_quiet_zone(BarCodeData, QuietZoneSize) ->
     <<0:QuietZoneSize, BarCodeData/bits, 0:QuietZoneSize>>.
+                                                                

@@ -1,10 +1,13 @@
--module(bar_std_2_of_5_crc).
+-module(std_2_of_5).
 
 -export([
          encode/2
         ]).
 
 -type options() :: #{}. % No options supported
+
+
+% https://barcode-coder.com/en/standard-2-of-5-specification-103.html
 
 -define(CHARSET, "0123456789").
 -define(CODE,
@@ -42,17 +45,8 @@ loop([Ch | Rest], Values, BinAcc) ->
     Code = translate(Value),
     loop(Rest, [Value | Values], <<BinAcc/bits, Code:14>>);
 
-loop([] = _Chars, Values, BinAcc) ->
-    CheckSum = calc_check_sum(Values),
-    CheckSumCode = translate(CheckSum),
-    add_quiet_zone(<<BinAcc/bits, CheckSumCode:14, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
-
--spec calc_check_sum(Values :: list(non_neg_integer())) -> CheckSum :: non_neg_integer().
-calc_check_sum(Values) ->
-    {_, Sum} = lists:foldl(fun(Value, {Odd, Sum}) ->
-                                  {not Odd, Sum + if Odd -> Value * 3; true -> Value end}
-                           end, {true, 0}, Values),
-    (10 - Sum rem 10) rem 10.
+loop([] = _Chars, _Values, BinAcc) ->
+    add_quiet_zone(<<BinAcc/bits, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
 
 -spec value(Char :: integer(), CharSet :: list(integer())) -> Value :: non_neg_integer().
 value(Char, CharSet) ->

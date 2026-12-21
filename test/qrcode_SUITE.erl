@@ -1,6 +1,6 @@
--module(bar_qrcode_SUITE).
+-module(qrcode_SUITE).
 
-%% Tests for the QR coder (bar_qrcode).
+%% Tests for the QR coder (qrcode).
 %%
 %% The recovery codes are produced by the external `rs' application; its
 %% behaviour is checked against vectors taken from outside this project
@@ -51,7 +51,7 @@
 
 -include_lib("stdlib/include/assert.hrl").
 
-%% Default quiet zone of bar_qrcode, in modules.
+%% Default quiet zone of qrcode, in modules.
 -define(QUIET_ZONE, 4).
 
 %% {PayloadSize, EccLevel, ExpectedVersion}: byte capacities from
@@ -140,12 +140,12 @@ end_per_suite(_Config) ->
 %% cases below stay about the symbol and not about the shape of the answer.
 -spec encode(binary(), map()) -> {pos_integer(), pos_integer(), bitstring()}.
 encode(Data, Options) ->
-    [Symbol] = bar_qrcode:encode(Data, Options),
+    [Symbol] = qrcode:encode(Data, Options),
     Symbol.
 
 -spec encode_segments([tuple()], map()) -> {pos_integer(), pos_integer(), bitstring()}.
 encode_segments(Segments, Options) ->
-    [Symbol] = bar_qrcode:encode(Segments, Options),
+    [Symbol] = qrcode:encode(Segments, Options),
     Symbol.
 
 init_per_testcase(_Case, Config) ->
@@ -166,11 +166,11 @@ end_per_testcase(_Case, _Config) ->
 %% message cut into consecutive pieces.
 structured_set_is_split(_Config) ->
     Data = binary:copy(<<"Hello, world! ">>, 60),
-    Symbols = bar_qrcode:encode(Data, #{structured => true, version => 4}),
+    Symbols = qrcode:encode(Data, #{structured => true, version => 4}),
     ?assert(length(Symbols) > 1),
     Sizes = sets:size(sets:from_list([{W, H} || {W, H, _} <- Symbols])),
     ?assertEqual(1, Sizes),
-    Parts = bar_qrcode:make_parts([{auto, Data}],
+    Parts = qrcode:make_parts([{auto, Data}],
                                   parse(#{structured => true, version => 4})),
     Reassembled = iolist_to_binary(
                     [[Datum || {_Mode, _Eci, Datum} <- maps:get(plan, Part)]
@@ -181,7 +181,7 @@ structured_set_is_split(_Config) ->
 %% less than the number of the parts, and the parity byte.
 structured_header_of_a_part(_Config) ->
     Data = binary:copy(<<"0123456789">>, 40),
-    Parts = bar_qrcode:make_parts([{auto, Data}],
+    Parts = qrcode:make_parts([{auto, Data}],
                                   parse(#{structured => true, version => 4})),
     Total = length(Parts),
     ?assert(Total > 1),
@@ -203,7 +203,7 @@ structured_header_of_a_part(_Config) ->
 %% to this coder as byte mode data have to give the same byte in every part.
 structured_parity(_Config) ->
     Data = <<"0123456789", 16#93, 16#FA, 16#96, 16#7B>>,
-    Parts = bar_qrcode:make_parts([{auto, Data}],
+    Parts = qrcode:make_parts([{auto, Data}],
                                   parse(#{structured => true, version => 1})),
     ?assert(length(Parts) > 1),
     lists:foreach(
@@ -217,9 +217,9 @@ structured_parity(_Config) ->
 %% needs more parts than a set can number.
 structured_errors(_Config) ->
     ?assertException(error, {invalid_option, version, undefined},
-                     bar_qrcode:encode(<<"small">>, #{structured => true})),
+                     qrcode:encode(<<"small">>, #{structured => true})),
     ?assertException(error, {too_much_data, 4, l},
-                     bar_qrcode:encode(binary:copy(<<"x">>, 4000),
+                     qrcode:encode(binary:copy(<<"x">>, 4000),
                                        #{structured => true, version => 4})).
 
 %% A message that fits into one symbol is a set of one when the caller asked
@@ -228,14 +228,14 @@ structured_errors(_Config) ->
 %% set of one — instead of quietly becoming a plain symbol.
 structured_single_is_a_set(_Config) ->
     Data = <<"small">>,
-    Parts = bar_qrcode:make_parts([{auto, Data}],
+    Parts = qrcode:make_parts([{auto, Data}],
                                   parse(#{structured => true, version => 4})),
     ?assertEqual(1, length(Parts)),
     [Part] = Parts,
     ?assertMatch(<<2#0011:4, 0:4, 0:4, _:8>>, maps:get(header, Part)),
     %% and it is not the symbol the same text gives without the setting
-    Plain = bar_qrcode:encode(Data, #{version => 4}),
-    ?assertNotEqual(Plain, bar_qrcode:encode(Data, #{structured => true,
+    Plain = qrcode:encode(Data, #{version => 4}),
+    ?assertNotEqual(Plain, qrcode:encode(Data, #{structured => true,
                                                      version => 4})).
 
 %% The mode of 7.4.8: the format of the message stands at the head of the
@@ -243,18 +243,18 @@ structured_single_is_a_set(_Config) ->
 %% set it is not a segment of the message, so the setting is what puts it
 %% there, and it belongs to every symbol.
 gs1_first_position(_Config) ->
-    [Part] = bar_qrcode:make_parts([{auto, <<"HELLO WORLD">>}],
+    [Part] = qrcode:make_parts([{auto, <<"HELLO WORLD">>}],
                                    parse(#{format => gs1})),
     ?assertEqual(<<2#0101:4>>, maps:get(header, Part)),
     ?assertEqual([{alphanumeric, 3, <<"HELLO WORLD">>}], maps:get(plan, Part)),
-    [Plain] = bar_qrcode:make_parts([{auto, <<"HELLO WORLD">>}], parse(#{})),
+    [Plain] = qrcode:make_parts([{auto, <<"HELLO WORLD">>}], parse(#{})),
     ?assertEqual(<<>>, maps:get(header, Plain)).
 
 %% Every symbol of a set names the format in its own header: the header says
 %% what the symbol holds, and a reader meeting one symbol of the set has to
 %% see it.
 gs1_of_every_part(_Config) ->
-    Parts = bar_qrcode:make_parts([{auto, binary:copy(<<"a quick brown fox">>, 8)}],
+    Parts = qrcode:make_parts([{auto, binary:copy(<<"a quick brown fox">>, 8)}],
                                   parse(#{format => gs1, structured => true,
                                          version => 2})),
     ?assert(length(Parts) > 1),
@@ -267,8 +267,8 @@ gs1_of_every_part(_Config) ->
 %% The format marker is paid for out of the data of every symbol.
 gs1_costs_four_bits(_Config) ->
     Data = [{auto, <<"a quick brown fox jumps over the lazy dog">>}],
-    Plain = hd(bar_qrcode:make_parts(Data, parse(#{structured => true, version => 2}))),
-    With = hd(bar_qrcode:make_parts(Data, parse(#{format => gs1, structured => true,
+    Plain = hd(qrcode:make_parts(Data, parse(#{structured => true, version => 2}))),
+    With = hd(qrcode:make_parts(Data, parse(#{format => gs1, structured => true,
                                                   version => 2}))),
     ?assertEqual(maps:get(data_bits, Plain) - 4, maps:get(data_bits, With)).
 
@@ -299,7 +299,7 @@ fnc1_not_a_segment(_Config) ->
 gs1_golden_example(_Config) ->
     Requests = [{numeric, <<"01049123451234591597033130128">>}, fnc1,
                 {alphanumeric, <<"10ABC123">>}],
-    [Part] = bar_qrcode:make_parts(Requests, parse(#{format => gs1,
+    [Part] = qrcode:make_parts(Requests, parse(#{format => gs1,
                                                      version => 2,
                                                      ecc_level => l})),
     ?assertEqual(<<2#0101:4>>, maps:get(header, Part)),
@@ -322,25 +322,25 @@ gs1_golden_example(_Config) ->
 %% coder itself produces.
 gs1_separator_becomes_data(_Config) ->
     %% Two numeric segments cannot carry a marker: the separator stands alone.
-    [Alone] = bar_qrcode:make_parts([{numeric, <<"12">>}, fnc1, {numeric, <<"34">>}],
+    [Alone] = qrcode:make_parts([{numeric, <<"12">>}, fnc1, {numeric, <<"34">>}],
                                     parse(#{format => gs1})),
     ?assertEqual([{numeric, 3, <<"12">>},
                   {alphanumeric, 3, <<"%">>},
                   {numeric, 3, <<"34">>}],
                  maps:get(plan, Alone)),
     %% A byte segment carries it as the GS byte, in front of its data.
-    [Bytes] = bar_qrcode:make_parts([{byte, <<"AB">>}, fnc1, {byte, <<"CD">>}],
+    [Bytes] = qrcode:make_parts([{byte, <<"AB">>}, fnc1, {byte, <<"CD">>}],
                                     parse(#{format => gs1})),
     ?assertEqual([{byte, 3, <<"AB">>}, {byte, 3, <<16#1D, "CD">>}],
                  maps:get(plan, Bytes)),
     %% An alphanumeric segment carries it as the percent, in front of its
     %% data — the example the standard gives.
-    [Fwd] = bar_qrcode:make_parts([{numeric, <<"1">>}, fnc1, {alphanumeric, <<"AB">>}],
+    [Fwd] = qrcode:make_parts([{numeric, <<"1">>}, fnc1, {alphanumeric, <<"AB">>}],
                                   parse(#{format => gs1})),
     ?assertEqual([{numeric, 3, <<"1">>}, {alphanumeric, 3, <<"%AB">>}],
                  maps:get(plan, Fwd)),
     %% When the segment after cannot carry it, the one before does.
-    [Back] = bar_qrcode:make_parts([{alphanumeric, <<"AB">>}, fnc1, {numeric, <<"1">>}],
+    [Back] = qrcode:make_parts([{alphanumeric, <<"AB">>}, fnc1, {numeric, <<"1">>}],
                                    parse(#{format => gs1})),
     ?assertEqual([{alphanumeric, 3, <<"AB%">>}, {numeric, 3, <<"1">>}],
                  maps:get(plan, Back)).
@@ -350,13 +350,13 @@ gs1_separator_becomes_data(_Config) ->
 %% percent is an ordinary character of Table 5.  A byte segment is not
 %% affected: its separator is the GS byte, a percent stays a data byte.
 gs1_percent_escaping(_Config) ->
-    [Part] = bar_qrcode:make_parts([{alphanumeric, <<"A%B">>}], parse(#{format => gs1})),
+    [Part] = qrcode:make_parts([{alphanumeric, <<"A%B">>}], parse(#{format => gs1})),
     ?assertEqual([{alphanumeric, 3, <<"A%%B">>}], maps:get(plan, Part)),
-    [Plain] = bar_qrcode:make_parts([{alphanumeric, <<"A%B">>}], parse(#{})),
+    [Plain] = qrcode:make_parts([{alphanumeric, <<"A%B">>}], parse(#{})),
     ?assertEqual([{alphanumeric, 3, <<"A%B">>}], maps:get(plan, Plain)),
-    [Byte] = bar_qrcode:make_parts([{byte, <<"A%B">>}], parse(#{format => gs1})),
+    [Byte] = qrcode:make_parts([{byte, <<"A%B">>}], parse(#{format => gs1})),
     ?assertEqual([{byte, 3, <<"A%B">>}], maps:get(plan, Byte)),
-    [Mixed] = bar_qrcode:make_parts([{byte, <<"A%B">>}, fnc1, {byte, <<"C">>}],
+    [Mixed] = qrcode:make_parts([{byte, <<"A%B">>}, fnc1, {byte, <<"C">>}],
                                     parse(#{format => gs1})),
     ?assertEqual([{byte, 3, <<"A%B">>}, {byte, 3, <<16#1D, "C">>}], maps:get(plan, Mixed)).
 
@@ -366,7 +366,7 @@ gs1_percent_escaping(_Config) ->
 gs1_split_keeps_separators(_Config) ->
     Field = <<"0102030405060708091011121314151617181920">>,
     Requests = lists:join(fnc1, lists:duplicate(8, {numeric, Field})),
-    Parts = bar_qrcode:make_parts(Requests, parse(#{format => gs1,
+    Parts = qrcode:make_parts(Requests, parse(#{format => gs1,
                                                     structured => true,
                                                     version => 4})),
     ?assert(length(Parts) > 1),
@@ -385,7 +385,7 @@ gs1_split_keeps_separators(_Config) ->
 gs1_parity_counts_separators(_Config) ->
     Field = <<"0102030405060708091011121314151617181920">>,
     Requests = lists:join(fnc1, lists:duplicate(4, {numeric, Field})),
-    Parts = bar_qrcode:make_parts(Requests, parse(#{format => gs1,
+    Parts = qrcode:make_parts(Requests, parse(#{format => gs1,
                                                     structured => true,
                                                     version => 1})),
     ?assert(length(Parts) > 1),
@@ -400,11 +400,11 @@ gs1_parity_counts_separators(_Config) ->
 %% number by its value, a letter by its ASCII value plus 100.  The separators
 %% of an AIM message are folded into data as in GS1.
 aim_header(_Config) ->
-    [Number] = bar_qrcode:make_parts([{auto, <<"AB12">>}], parse(#{format => {aim, 37}})),
+    [Number] = qrcode:make_parts([{auto, <<"AB12">>}], parse(#{format => {aim, 37}})),
     ?assertEqual(<<2#1001:4, 37:8>>, maps:get(header, Number)),
-    [Letter] = bar_qrcode:make_parts([{auto, <<"AB12">>}], parse(#{format => {aim, $a}})),
+    [Letter] = qrcode:make_parts([{auto, <<"AB12">>}], parse(#{format => {aim, $a}})),
     ?assertEqual(<<2#1001:4, 197:8>>, maps:get(header, Letter)),
-    [Part] = bar_qrcode:make_parts([{numeric, <<"12">>}, fnc1, {numeric, <<"34">>}],
+    [Part] = qrcode:make_parts([{numeric, <<"12">>}, fnc1, {numeric, <<"34">>}],
                                    parse(#{format => {aim, 37}})),
     ?assertEqual([{numeric, 3, <<"12">>},
                   {alphanumeric, 3, <<"%">>},
@@ -415,7 +415,7 @@ aim_header(_Config) ->
 %% ISO/IEC 8859-1, and byte data under it needs no header — the stream starts
 %% with the mode indicator of the segment.
 eci_default_is_quiet(_Config) ->
-    [Part] = bar_qrcode:make_parts([{byte, <<"AB">>}], parse(#{})),
+    [Part] = qrcode:make_parts([{byte, <<"AB">>}], parse(#{})),
     ?assertEqual([{byte, 3, <<"AB">>}], maps:get(plan, Part)),
     ?assertEqual(<<2#0100:4, 2:8, $A:8, $B:8, 0:4>>,
                  plan_to_bits(maps:get(plan, Part), 1,
@@ -442,7 +442,7 @@ eci_names_the_interpretation(_Config) ->
 %% segments of the other modes neither switch nor are switched.
 eci_switches_mid_stream(_Config) ->
     Requests = [{byte, 9, <<"A">>}, {numeric, <<"1">>}, {byte, 3, <<"B">>}],
-    Part = hd(bar_qrcode:make_parts(Requests, parse(#{}))),
+    Part = hd(qrcode:make_parts(Requests, parse(#{}))),
     #{version := Version, data_bits := DataBits} = Part,
     ?assertEqual(<<2#0111:4, 0:1, 9:7,
                    2#0100:4, 1:8, $A:8,
@@ -467,7 +467,7 @@ eci_costs_bits(_Config) ->
 %% zero reads its own way, not the standard's.
 nul_bytes_are_data(_Config) ->
     Data = <<0, 1, 0, 255>>,
-    Part = hd(bar_qrcode:make_parts([{auto, Data}],
+    Part = hd(qrcode:make_parts([{auto, Data}],
                                     parse(#{version => 1, ecc_level => l}))),
     ?assertEqual([{byte, 3, Data}], maps:get(plan, Part)),
     ?assertEqual(<<2#0100:4, 4:8, 0:8, 1:8, 0:8, 255:8, 0:4>>,
@@ -478,7 +478,7 @@ nul_bytes_are_data(_Config) ->
 %% text.  An empty list of segments is not a message of no data but no message
 %% at all, and is refused.
 empty_message_is_a_symbol(_Config) ->
-    [Part] = bar_qrcode:make_parts([{auto, <<>>}], parse(#{version => 1,
+    [Part] = qrcode:make_parts([{auto, <<>>}], parse(#{version => 1,
                                                            ecc_level => l})),
     ?assertEqual([], maps:get(plan, Part)),
     ?assertEqual(<<0:4>>, plan_to_bits(maps:get(plan, Part), 1,
@@ -499,16 +499,16 @@ decoded_text_round_trip(_Config) ->
                  reason(fun() -> encode(<<16#1D>>, Options) end)),
     ?assertEqual({invalid_request, empty_gs1_field},
                  reason(fun() -> encode(<<"AB", 16#1D>>, Options) end)),
-    [Plain] = bar_qrcode:make_parts([{auto, <<"AB", 16#1D, "CD">>}], parse(#{})),
+    [Plain] = qrcode:make_parts([{auto, <<"AB", 16#1D, "CD">>}], parse(#{})),
     ?assertEqual([{byte, 3, <<"AB", 16#1D, "CD">>}], maps:get(plan, Plain)).
 
 %% The options as the coder itself parses them: the tests above look inside
 %% the parts, which the public entry point does not hand out.
 parse(Options) ->
-    bar_qrcode:parse_options(Options).
+    qrcode:parse_options(Options).
 
 plan_to_bits(Plan, Version, DataBits) ->
-    bar_qrcode:plan_to_bits(Plan, Version, DataBits).
+    qrcode:plan_to_bits(Plan, Version, DataBits).
 
 %% The header of a part and the bits of its plan: the data stream of one
 %% symbol as the coder writes it, terminator included.
@@ -519,7 +519,7 @@ symbol_bits(Part, Version) ->
 
 %% The bits of one byte segment under an ECI number, terminator included.
 eci_bits(Eci) ->
-    Part = hd(bar_qrcode:make_parts([{byte, <<"A">>}], parse(#{eci => Eci}))),
+    Part = hd(qrcode:make_parts([{byte, <<"A">>}], parse(#{eci => Eci}))),
     plan_to_bits(maps:get(plan, Part), maps:get(version, Part),
                  maps:get(data_bits, Part)).
 
@@ -621,7 +621,7 @@ finder_patterns(_Config) ->
 
 %% Golden vectors of the eight mask patterns (see qrcode_mask_reference.hrl):
 %% nothing here recomputes the standard, the grids are simply compared with
-%% what bar_qrcode produces.  The check goes through mask_and_overlay/6, the
+%% what qrcode produces.  The check goes through mask_and_overlay/6, the
 %% only place where the mask formulas live: on an all-light matrix with no
 %% patterns to overlay its candidate of mask N is exactly the grid of mask N.
 mask_application(_Config) ->
@@ -629,7 +629,7 @@ mask_application(_Config) ->
              || _Row <- lists:seq(0, ?MASK_DIM - 1)],
     lists:foreach(
       fun({MaskType, Rows}) ->
-              {_, _, _, Candidate} = bar_qrcode:mask_and_overlay(MaskType, Light, <<>>, <<>>, <<>>, 0),
+              {_, _, _, Candidate} = qrcode:mask_and_overlay(MaskType, Light, <<>>, <<>>, <<>>, 0),
               ?assertEqual([vector_row(R) || R <- Rows], Candidate,
                            [{comment, io_lib:format("candidate number of mask ~p", [MaskType])}])
       end, ?QRCODE_MASK_VECTORS).
@@ -639,26 +639,26 @@ mask_application(_Config) ->
 penalty_rule3(_Config) ->
     P40 = 40,
     %% The plain pattern with four light modules before it.
-    ?assertEqual(P40, bar_qrcode:rule3_runs(
+    ?assertEqual(P40, qrcode:rule3_runs(
                          [{0, 4}, {1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1}], 0)),
     %% The same pattern touching dark on both sides does not count.
-    ?assertEqual(0, bar_qrcode:rule3_runs(
+    ?assertEqual(0, qrcode:rule3_runs(
                       [{1, 1}, {0, 1}, {1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1}, {0, 1}, {1, 1}], 0)),
     %% The end of the line is the quiet zone of the symbol: a pattern at
     %% either edge counts.
-    ?assertEqual(P40, bar_qrcode:rule3_runs(
+    ?assertEqual(P40, qrcode:rule3_runs(
                          [{1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1}, {0, 1}, {1, 1}], 0)),
-    ?assertEqual(P40, bar_qrcode:rule3_runs(
+    ?assertEqual(P40, qrcode:rule3_runs(
                          [{1, 1}, {0, 1}, {1, 1}, {0, 1}, {1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1}], 0)),
     %% A longer bar of its own colour right at a side spoils that side, the
     %% other side may still carry the pattern.
-    ?assertEqual(P40, bar_qrcode:rule3_runs(
+    ?assertEqual(P40, qrcode:rule3_runs(
                          [{1, 3}, {0, 1}, {1, 3}, {0, 1}, {1, 1}, {0, 4}], 0)),
     %% The ratio scales: 2:2:6:2:2 with four light behind it.
-    ?assertEqual(P40, bar_qrcode:rule3_runs(
+    ?assertEqual(P40, qrcode:rule3_runs(
                          [{0, 4}, {1, 2}, {0, 2}, {1, 6}, {0, 2}, {1, 2}], 0)),
     %% Two patterns in one line count twice.
-    ?assertEqual(2 * P40, bar_qrcode:rule3_runs(
+    ?assertEqual(2 * P40, qrcode:rule3_runs(
                              [{1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1},
                               {0, 4}, {1, 1}, {0, 1}, {1, 3}, {0, 1}, {1, 1}], 0)).
 
@@ -785,10 +785,10 @@ sign_of(alphanumeric) -> $A.
 %% {Version, [Codeword]} of the data before the recovery coding.
 data_codewords(Mode, Level, Data) ->
     #{version := Version, max_bits := MaxBits, plan := Plan} =
-                bar_qrcode:analyze_data([{Mode, Data}], parse(#{}), Level),
+                qrcode:analyze_data([{Mode, Data}], parse(#{}), Level),
     {Version,
-     binary_to_list(bar_qrcode:pad_to_capacity(
-                       bar_qrcode:plan_to_bits(Plan, Version, MaxBits), MaxBits))}.
+     binary_to_list(qrcode:pad_to_capacity(
+                       qrcode:plan_to_bits(Plan, Version, MaxBits), MaxBits))}.
 
 %% The reason of the error raised by the call.
 reason(F) ->
@@ -798,7 +798,7 @@ reason(F) ->
 
 %% The segments the automatic mode has chosen.
 plan_of(Data, Level) ->
-        #{plan := Plan} = bar_qrcode:analyze_data([{auto, Data}], parse(#{}), Level),
+        #{plan := Plan} = qrcode:analyze_data([{auto, Data}], parse(#{}), Level),
     Plan.
 
 %% Module value (1 = dark) at row Row, column Col of a W-modules wide bitmap.

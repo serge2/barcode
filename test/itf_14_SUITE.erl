@@ -1,4 +1,4 @@
--module(bar_itf_14_SUITE).
+-module(itf_14_SUITE).
 
 %% The contract of one coder, ITF-14: the shape of the symbol it reports for
 %% a text it takes, the picture its bitmap can be turned into, and the reason
@@ -51,7 +51,7 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {ReportedWidth, ReportedHeight, Bitmap} = bar_itf_14:encode(Text, #{}),
+              {ReportedWidth, ReportedHeight, Bitmap} = itf_14:encode(Text, #{}),
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width * Height, bit_size(Bitmap))
       end,
@@ -62,7 +62,7 @@ symbol_shape(_Config) ->
 png_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {W, H, Bitmap} = bar_itf_14:encode(Text, #{}),
+              {W, H, Bitmap} = itf_14:encode(Text, #{}),
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),
@@ -76,7 +76,7 @@ png_of_the_symbol(_Config) ->
 %% encode something that looks like the code but says something else.  Here
 %% fourteen digits are expected, thirteen were given.
 incorrect_text(_Config) ->
-    ?assertException(error, incorrect_text, bar_itf_14:encode(<<"0000000000000">>, #{})).
+    ?assertException(error, incorrect_text, itf_14:encode(<<"0000000000000">>, #{})).
 
 %%%===================================================================
 %%% The texts of this coder

@@ -11,7 +11,7 @@
 %% The number of repetitions is read from the environment, so that a quick
 %% pass and a careful one are the same suite: BENCH_RUNS=1 for a smoke run,
 %% BENCH_RUNS=20 for a comparison.
--module(bar_qrcode_speed_SUITE).
+-module(qrcode_speed_SUITE).
 
 -export([all/0, init_per_suite/1, end_per_suite/1]).
 
@@ -62,7 +62,7 @@ modes(_Config) ->
              %% the modes given by the caller: no optimizing at all
              {segments, binary:copy(<<"AB">>, 240),
               fun(Payload, Options) ->
-                  bar_qrcode:encode([{alphanumeric, Payload}, {byte, Payload}],
+                  qrcode:encode([{alphanumeric, Payload}, {byte, Payload}],
                                     Options)
               end}],
             20000).
@@ -85,10 +85,10 @@ stages(_Config) ->
     io:format("~n~s~n~s~n", [table_head(), lists:duplicate(86, $-)]),
     lists:foreach(
       fun({Name, Payload, Options}) ->
-          Parse = fun() -> bar_qrcode:make_parts([{auto, Payload}],
-                                                 bar_qrcode:parse_options(Options))
+          Parse = fun() -> qrcode:make_parts([{auto, Payload}],
+                                                 qrcode:parse_options(Options))
                   end,
-          Full = fun() -> bar_qrcode:encode(Payload, Options) end,
+          Full = fun() -> qrcode:encode(Payload, Options) end,
           PartsMs = timed(Parse, ?RUNS),
           FullMs = timed(Full, ?RUNS),
           report(Name, Full(), PartsMs, FullMs, byte_size(Payload))
@@ -125,7 +125,7 @@ run({Name, Payload, Options}, LimitMs) ->
 
 %% A case gives either the settings of a plain encode or the call to be
 %% timed, which is the only way to time a message of named segments.
-encode_fun(Options) when is_map(Options) -> fun bar_qrcode:encode/2;
+encode_fun(Options) when is_map(Options) -> fun qrcode:encode/2;
 encode_fun(Fun) when is_function(Fun, 2) -> Fun.
 
 plain_options(Options) when is_map(Options) -> Options;
