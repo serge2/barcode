@@ -12,6 +12,7 @@
          init_per_testcase/2, end_per_testcase/2]).
 
 -export([version_selection/1,
+         defaults_of_encode_1/1,
          oversized_data/1,
          mode_capacity/1,
          cci_widths/1,
@@ -87,7 +88,8 @@ finder_row(5) -> [1, 0, 0, 0, 0, 0, 1];
 finder_row(6) -> [1, 1, 1, 1, 1, 1, 1].
 
 all() ->
-    [version_selection,
+    [defaults_of_encode_1,
+     version_selection,
      oversized_data,
      mode_capacity,
      cci_widths,
@@ -524,6 +526,14 @@ eci_bits(Eci) ->
                  maps:get(data_bits, Part)).
 
 
+
+%% encode/1 asks the same question with no settings at all: every setting
+%% takes its default, which is what the empty map gives.
+defaults_of_encode_1(_Config) ->
+    ?assertEqual(qrcode:encode(<<"Hello, world!">>, #{}),
+                 qrcode:encode(<<"Hello, world!">>)),
+    ?assertEqual(qrcode:encode([{numeric, <<"4006381333931">>}], #{}),
+                 qrcode:encode([{numeric, <<"4006381333931">>}])).
 
 %% A wrong version means wrong recovery coding even if the picture looks fine,
 %% so the capacities of the standard are checked through the image size.

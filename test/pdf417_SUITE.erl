@@ -26,6 +26,7 @@
          matrix_and_level_errors/1,
          row_height_and_quiet_zone/1,
          row_indicators/1,
+         defaults_of_encode_1/1,
          invalid_option/1]).
 
 -spec all() -> [atom()].
@@ -43,6 +44,7 @@ all() -> [symbol_shape,
           matrix_and_level_errors,
           row_height_and_quiet_zone,
           row_indicators,
+          defaults_of_encode_1,
           invalid_option].
 
 -spec suite() -> [[]].
@@ -428,6 +430,14 @@ macro_block(_Config) ->
                  pdf417:macro_control_block(0, 4, false, [17, 53])),
     ?assertEqual([928, 111, 103, 17, 53, 923, 1, 111, 104, 922],
                  pdf417:macro_control_block(3, 4, true, [17, 53])).
+
+%% encode/1 asks the same question with no settings at all: every one of
+%% them takes its default, the same answer as the empty map gives.
+defaults_of_encode_1(_Config) ->
+    ?assertEqual(pdf417:encode(<<"Hello, world!">>, #{}),
+                 pdf417:encode(<<"Hello, world!">>)),
+    ?assertEqual(pdf417:encode([{digit, <<"1234567890">>}], #{}),
+                 pdf417:encode([{digit, <<"1234567890">>}])).
 
 %% An option the coder does not know, or a value it does not take, is said
 %% out loud instead of being passed over.

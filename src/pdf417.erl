@@ -63,12 +63,14 @@
 %                                           - yes
 %
 % The contract: encode/2 takes the list of segments and an options map, and
-% reports a list of symbols, one per symbol of a set.  Of the options,
-% `structured', the error correction level, the pinned size of the symbol,
-% the height of a row and the quiet zone are here; the format of the symbol
-% is still to be added.
+% reports a list of symbols, one per symbol of a set.  encode/1 asks the same
+% with no settings at all, every one of them taking its default.  Of the
+% options, `structured', the error correction level, the pinned size of the
+% symbol, the height of a row and the quiet zone are here; the format of the
+% symbol is still to be added.
 
 -export([
+         encode/1,
          encode/2,
          %% The stage of the segments is exported only for the test suite,
          %% which checks the codewords against the tables of the standard.
@@ -1330,6 +1332,12 @@
           macro_timestamp => undefined,
           macro_checksum => false
          }).
+
+%% encode/1 is the same question with no settings at all: every one of them
+%% takes its default.
+-spec encode([segment()] | binary()) -> [symbol()] | no_return().
+encode(TextOrSegments) ->
+    encode(TextOrSegments, #{}).
 
 -spec encode([segment()] | binary(), options()) -> [symbol()] | no_return().
 encode(Text, Options) when is_binary(Text) ->

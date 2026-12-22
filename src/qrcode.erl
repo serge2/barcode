@@ -19,6 +19,7 @@
 %         alphanumeric mode or the GS byte of the byte mode (7.4.8.2)
 
 -export([
+         encode/1,
          encode/2,
          %% The stages below are exported for the test suite only: every one
          %% of them is checked against the standard on its own.
@@ -475,6 +476,13 @@
 %%
 %% The message is given either as a plain blob, whose mode the encoder
 %% chooses itself, or as the segments the caller has already given a mode.
+%%
+%% encode/1 is the same question with no settings at all: every one of them
+%% takes its default.
+-spec encode(binary() | [request()]) -> [symbol()] | no_return().
+encode(DataOrRequests) ->
+    encode(DataOrRequests, #{}).
+
 -spec encode(binary(), options()) -> [symbol()] | no_return();
       ([request()], options()) -> [symbol()] | no_return().
 encode(Data, Options) when is_binary(Data) ->

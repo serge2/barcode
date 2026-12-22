@@ -1,10 +1,8 @@
 -module(upc_a).
 
 -export([
-         encode/2
+         encode/1
         ]).
-
--type options() :: #{}. % No options supported
 
 -define(CHARSET, "0123456789").
 -define(CODE,
@@ -27,10 +25,10 @@
 -define(HEIGHT, 30).
 -define(QUIET_ZONE_SIZE, 10).
 
--spec encode(Text, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Options :: options(), Width::pos_integer(),
+-spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
+  Text :: binary(), Width::pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
-encode(Text, _Options) ->
+encode(Text) ->
     Chars = string:to_graphemes(Text),
     11 == length(Chars) orelse error(incorrect_text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),

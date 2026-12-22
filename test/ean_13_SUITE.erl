@@ -51,7 +51,7 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {ReportedWidth, ReportedHeight, Bitmap} = ean_13:encode(Text, #{}),
+              {ReportedWidth, ReportedHeight, Bitmap} = ean_13:encode(Text),
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width * Height, bit_size(Bitmap))
       end,
@@ -62,7 +62,7 @@ symbol_shape(_Config) ->
 png_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {W, H, Bitmap} = ean_13:encode(Text, #{}),
+              {W, H, Bitmap} = ean_13:encode(Text),
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),
@@ -76,7 +76,7 @@ png_of_the_symbol(_Config) ->
 %% encode something that looks like the code but says something else.  Here
 %% twelve digits are expected, thirteen were given.
 incorrect_text(_Config) ->
-    ?assertException(error, incorrect_text, ean_13:encode(<<"0000000000000">>, #{})).
+    ?assertException(error, incorrect_text, ean_13:encode(<<"0000000000000">>)).
 
 %%%===================================================================
 %%% The texts of this coder

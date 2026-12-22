@@ -1,10 +1,8 @@
 -module(code128).
 
 -export([
-         encode/2
+         encode/1
         ]).
-
--type options() :: #{}. % No options supported
 
 % https://en.wikipedia.org/wiki/Code_128
 -define(CHARSET_A, " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_"++
@@ -58,10 +56,10 @@
 -define(HEIGHT, 30).
 -define(QUIET_ZONE_SIZE, 10).
 
--spec encode(Text, Options) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Options :: options(), Width::pos_integer(),
+-spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
+  Text :: binary(), Width::pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring().
-encode(Text, _Options) ->
+encode(Text) ->
     Chars = string:to_graphemes(Text),
     lists:all(fun(Ch) -> Ch >= 0 andalso Ch =< 127 end, Chars) orelse error(incorrect_text),
     Mode = choose_start_mode(Chars),

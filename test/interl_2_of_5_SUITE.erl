@@ -53,34 +53,34 @@ all() ->
 -spec test_odd_length_value(Config::[tuple()]) -> term().
 test_odd_length_value(_Config) ->
     %% For odd-length values only the zero-digit is prepended
-    assert_pattern(interl_2_of_5:encode(<<"1">>, #{}),
+    assert_pattern(interl_2_of_5:encode(<<"1">>),
                      <<2#101010001011101110100011101:27>>),
-    assert_pattern(interl_2_of_5:encode(<<"123">>, #{}),
+    assert_pattern(interl_2_of_5:encode(<<"123">>),
                      <<2#101010001011101110100010001110001010111011101:45>>),
-    assert_pattern(interl_2_of_5:encode(<<"12345">>, #{}),
+    assert_pattern(interl_2_of_5:encode(<<"12345">>),
                      <<2#101010001011101110100010001110001010111010001011100010111011101:63>>),
-    assert_pattern(interl_2_of_5:encode(<<"123456789">>, #{}),
+    assert_pattern(interl_2_of_5:encode(<<"123456789">>),
                      <<2#101010001011101110100010001110001010111010001011100010111010111011101000100011101000101110001011101:99>>).
 
 
 -spec test_even_length_value(Config::[tuple()]) -> term().
 test_even_length_value(_Config) ->
     %% Even-length values encoded as is
-    assert_pattern(interl_2_of_5:encode(<<"12">>, #{}),
+    assert_pattern(interl_2_of_5:encode(<<"12">>),
                      <<2#101011101000101011100011101:27>>),
-    assert_pattern(interl_2_of_5:encode(<<"1234">>, #{}),
+    assert_pattern(interl_2_of_5:encode(<<"1234">>),
                      <<2#101011101000101011100011101110100010100011101:45>>),
-    assert_pattern(interl_2_of_5:encode(<<"123456">>, #{}),
+    assert_pattern(interl_2_of_5:encode(<<"123456">>),
                      <<2#101011101000101011100011101110100010100011101000111000101011101:63>>),
-    assert_pattern(interl_2_of_5:encode(<<"1234567890">>, #{}),
+    assert_pattern(interl_2_of_5:encode(<<"1234567890">>),
                      <<2#101011101000101011100011101110100010100011101000111000101010001010111000111010111010001110001011101:99>>).
 
 -spec test_incorrect_text(Config::[tuple()]) -> term().
 test_incorrect_text(_Config) ->
     % Zero-length text
-    ?assertError(incorrect_text, interl_2_of_5:encode(<<>>, #{})),
+    ?assertError(incorrect_text, interl_2_of_5:encode(<<>>)),
     % Out of the charset
-    ?assertError(incorrect_text, interl_2_of_5:encode(<<"A0123">>, #{})).
+    ?assertError(incorrect_text, interl_2_of_5:encode(<<"A0123">>)).
 %%%===================================================================
 %%% Helpers
 %%%===================================================================

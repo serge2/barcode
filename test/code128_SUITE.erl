@@ -51,7 +51,7 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {ReportedWidth, ReportedHeight, Bitmap} = code128:encode(Text, #{}),
+              {ReportedWidth, ReportedHeight, Bitmap} = code128:encode(Text),
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width * Height, bit_size(Bitmap))
       end,
@@ -62,7 +62,7 @@ symbol_shape(_Config) ->
 png_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {W, H, Bitmap} = code128:encode(Text, #{}),
+              {W, H, Bitmap} = code128:encode(Text),
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),
@@ -76,7 +76,7 @@ png_of_the_symbol(_Config) ->
 %% encode something that looks like the code but says something else.  Here
 %% the codepoint is outside the 0..127 charset of the code.
 incorrect_text(_Config) ->
-    ?assertException(error, incorrect_text, code128:encode(unicode:characters_to_binary([1060]), #{})).
+    ?assertException(error, incorrect_text, code128:encode(unicode:characters_to_binary([1060]))).
 
 %%%===================================================================
 %%% The texts of this coder

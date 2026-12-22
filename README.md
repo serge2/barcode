@@ -38,21 +38,26 @@ its size and with the picture itself; the writer turns that into a file.
 
 ```erlang
 %% a code128 symbol of a text, as a bitmap of 198 by 30 modules
-1> code128:encode(<<"Hello, world!">>, #{}).
+1> code128:encode(<<"Hello, world!">>).
 {198,30,<<0,52,...>>}
 
 %% painted into a png file
-3> {W,H,B} = code128:encode(<<"Hello, world!">>, #{}),
+3> {W,H,B} = code128:encode(<<"Hello, world!">>),
 3> png:save("code128.png", W, H, B, grayscale, 1).
 ok
 ```
 
-A code that has settings takes them in the map.  A QR code answers with
+A code that has settings takes them in a map; asked without the map, it
+takes every setting at its default.  A QR code answers with
 the list of the symbols its text is carried by — one symbol when the text
 fits into one, more than one when it is carried by a set:
 
 ```erlang
 1> qrcode:encode(<<"123456">>, #{ecc_level => l}).
+[{29,29,<<0,12,...>>}]
+
+%% the same coder with every setting at its default
+2> qrcode:encode(<<"123456">>).
 [{29,29,<<0,12,...>>}]
 ```
 
@@ -151,7 +156,7 @@ Examples of the modes and their combinations:
 
 ```erlang
 %% a plain text: one auto segment, the coder chooses the modes
-[{W, H, B}] = qrcode:encode(<<"Order 42, ship by Dec 31">>, #{}).
+[{W, H, B}] = qrcode:encode(<<"Order 42, ship by Dec 31">>).
 
 %% the modes you name yourself, mixed in one message
 qrcode:encode([{numeric,      <<"4006381333931">>},
@@ -160,7 +165,7 @@ qrcode:encode([{numeric,      <<"4006381333931">>},
                   #{ecc_level => m}).
 
 %% auto, where the coder switches the mode at a boundary of the classes
-qrcode:encode([{auto, <<"AB1234567890AB">>}], #{}).
+qrcode:encode([{auto, <<"AB1234567890AB">>}]).
 
 %% GS1 (11.3): the message itself — the data elements divided by the GS
 %% character, the way a reader hands them back, and the 0101 header at the
@@ -245,9 +250,10 @@ What the QR coder does, and does not do
   gave it into the data, and neither checks your fields nor inserts a
   separator your message needs between them.
 - Not implemented: Micro QR codes and the Kanji mode.
-- Only `encode/2` is a stable interface.  The other exported names exist for
-  the test suite, which checks the plan, the bits and the tables of the
-  coder one stage at a time, and they may change without notice.
+- Only `encode/1` and `encode/2` are a stable interface.  The other
+  exported names exist for the test suite, which checks the plan, the bits
+  and the tables of the coder one stage at a time, and they may change
+  without notice.
 
 Settings of the PDF417 code
 ---------------------------
@@ -256,7 +262,7 @@ A PDF417 symbol is a rectangle of rows and columns of codewords; the
 coder answers with a list of symbols here too, one per symbol of a set.
 
 ```erlang
-1> pdf417:encode(<<"Hello, world!">>, #{}).
+1> pdf417:encode(<<"Hello, world!">>).
 [{191,35,<<0,0,0,...>>}]
 ```
 
@@ -308,12 +314,12 @@ the same.
 
 ```erlang
 %% digits packed three into a codeword, the latch 902 in front of them
-pdf417:encode([{digit, <<"1234567890">>}], #{}).
+pdf417:encode([{digit, <<"1234567890">>}]).
 
 %% bytes under an interpretation: the latch 901, the ECI header of 5.5.3
 %% (927 for a number below 1000, 926 and 925 for longer ones), then the
 %% bytes themselves
-pdf417:encode([{byte, 26, <<"a">>}], #{}).
+pdf417:encode([{byte, 26, <<"a">>}]).
 
 %% text, the four submodes of 5.4.2 with their latches and shifts
 pdf417:encode([{text, <<"Order 42, ship by Dec 31">>}], #{ecc_level => 4}).
@@ -412,10 +418,10 @@ What the PDF417 coder does, and does not do
 - Not implemented: the generalized interpretation (GLI, 5.5 and annex M),
   the compact form of 5.12, the composite component of 5.13, and the
   codeword 921 of the reader initialization.
-- Only `encode/2` is a stable interface.  The other exported names exist
-  for the test suite, which checks the codewords, the row indicators and
-  the control block against the tables of the standard, and they may
-  change without notice.
+- Only `encode/1` and `encode/2` are a stable interface.  The other
+  exported names exist for the test suite, which checks the codewords, the
+  row indicators and the control block against the tables of the standard,
+  and they may change without notice.
 
 The ECI numbers
 ---------------
