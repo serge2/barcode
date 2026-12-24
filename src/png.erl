@@ -5,7 +5,9 @@
 %% bitmap its symbol paints.
 
 -export([bitmap_to_png/5,
-         save/6]).
+         save/6,
+         rgb_to_png/3,
+         save_rgb/4]).
 
 %% The color types this writer paints, and the sample depth of each of them.
 %% The bitmap is one bit per module in both cases: a module of an rgb image
@@ -53,6 +55,44 @@ bitmap_to_png(Width, Height, Bitmap, ColorType, BitDepth) ->
 save(Filename, Width, Height, Bitmap, ColorType, BitDepth) ->
     ok = file:write_file(Filename,
                          bitmap_to_png(Width, Height, Bitmap, ColorType, BitDepth)).
+
+
+%% An image the caller has painted itself: three 8-bit samples per pixel,
+%% the rows in order, nothing between them.  A decorated symbol is such an
+%% image — its shades come from the shapes it is drawn with, not from the
+%% modules of the symbology, so the writer is handed the samples and asked
+%% nothing about them.
+-spec rgb_to_png(Width, Height, Samples) -> FileContent when
+    Width :: pos_integer(), Height :: pos_integer(),
+    Samples :: binary(), FileContent :: binary().
+rgb_to_png(Width, Height, Samples) when byte_size(Samples) =:= Width * Height * 3 ->
+    MAGIC = <<137, 80, 78, 71, 13, 10, 26, 10>>,
+    IHDR = png_chunk(<<"IHDR">>, create_header(#{width => Width,
+                                                 height => Height,
+                                                 bit_depth => 8,
+                                                 color_type => ?COLOR_TYPE_RGB})),
+    IDAT = png_chunk(<<"IDAT">>, zlib:compress(scanlines(Samples, Width * 3, <<>>))),
+    IEND = png_chunk(<<"IEND">>, <<>>),
+    <<MAGIC/binary, IHDR/binary, IDAT/binary, IEND/binary>>;
+rgb_to_png(Width, Height, Samples) ->
+    error({png, {wrong_number_of_samples, Width, Height, byte_size(Samples)}}).
+
+
+%% The filename comes first, as above.
+-spec save_rgb(Filename, Width, Height, Samples) -> ok when
+    Filename :: file:filename_all(), Width :: pos_integer(),
+    Height :: pos_integer(), Samples :: binary().
+save_rgb(Filename, Width, Height, Samples) ->
+    ok = file:write_file(Filename, rgb_to_png(Width, Height, Samples)).
+
+
+%% One filter byte of no filtering in front of every row of pixels.
+-spec scanlines(binary(), pos_integer(), binary()) -> binary().
+scanlines(<<>>, _RowSize, Acc) ->
+    Acc;
+scanlines(Rows, RowSize, Acc) ->
+    <<Row:RowSize/binary, Rest/binary>> = Rows,
+    scanlines(Rest, RowSize, <<Acc/binary, ?FILTER_TYPE_NONE:8, Row/binary>>).
 
 
 %% The color type and its depth as the PNG header numbers them.

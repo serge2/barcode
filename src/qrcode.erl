@@ -102,8 +102,22 @@
 %% marker of the pattern that owns it — f finder, t timing, a alignment,
 %% m format information, v version information, d data (7.7.2, 7.9, 7.10).
 %% A symbol as the coder reports it: the size in modules and the bitmap of
-%% the modules, dark being 1.
--type symbol() :: {pos_integer(), pos_integer(), bitstring()}.
+%% the modules, dark being 1, and the map of what the coder settled on for
+%% this message — its version, level and mask, the sizes of the symbol, and
+%% how much of it the recovery coding is able to bring back.
+-type symbol() :: {pos_integer(), pos_integer(), bitstring(), symbol_info()}.
+
+%% What the coder chose, and what the symbol can afford to lose.  `recovery'
+%% is the number of modules the error correction of this version and level
+%% restores, and it is the budget a logo or any other damage lives within.
+-type symbol_info() :: #{version => version(),
+                         ecc_level => ecc_level(),
+                         mask => 0..7,
+                         size => pos_integer(),          % with the quiet zone
+                         modules => pos_integer(),       % without it
+                         quiet_zone => non_neg_integer(),
+                         ecc_spec => ecc_spec(),
+                         recovery => non_neg_integer()}.
 
 %% The data of one symbol: the segments of its part, the structured append
 %% header that names the part (empty when the message is one symbol), and
@@ -781,7 +795,19 @@ symbol(Part, Options) ->
     {MaskType, Masked} = apply_best_mask(Matrix, Version), % 7.8
     Bitmap = render(Masked, Version, EccLevel, MaskType, QuietZoneSize), % 7.9, 7.10
     Size = dim(Version) + 2 * QuietZoneSize,
-    {Size, Size, Bitmap}.
+    {Size, Size, Bitmap,
+     #{version => Version, ecc_level => EccLevel, mask => MaskType,
+       size => Size, modules => dim(Version), quiet_zone => QuietZoneSize,
+       ecc_spec => EccSpec, recovery => recovery(EccSpec)}}.
+
+%% How many modules the recovery coding of a version brings back.  Every
+%% block of the version corrects up to half of its check codewords of
+%% errors, an error is a codeword, and a codeword is eight modules: a logo
+%% that covers fewer modules than this leaves the symbol readable.
+-spec recovery(ecc_spec()) -> non_neg_integer().
+recovery(Spec) ->
+    lists:sum([Blocks * ((Total - Data) div 2) * 8
+               || {Blocks, Total, Data} <- Spec]).
 
 
 %% The bits of one part: the header that names the part of the set — empty

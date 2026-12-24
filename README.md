@@ -1,5 +1,4 @@
-barcode
-=======
+# barcode
 
 A barcode image generator for Erlang and OTP applications.
 
@@ -12,8 +11,7 @@ standard requires to be computed (the check digit of EAN, UPC and the
 the error correction level of a QR code, they are set for you sensibly
 and can be set by you explicitly.
 
-Supported codes
----------------
+## Supported codes
 
 | code            | what it accepts                        |
 |-----------------|----------------------------------------|
@@ -29,8 +27,7 @@ Supported codes
 | `pdf417`        | long text, up to 925 codewords         |
 | `qrcode`        | digits, letters and any byte text      |
 
-How to use
-----------
+## How to use
 
 The library is a set of coders, one per kind of code, plus a writer of
 PNG files.  A coder is asked for a picture of the code and answers with
@@ -54,27 +51,49 @@ fits into one, more than one when it is carried by a set:
 
 ```erlang
 1> qrcode:encode(<<"123456">>, #{ecc_level => l}).
-[{29,29,<<0,12,...>>}]
+[{29,29,<<0,12,...>>,#{version => 2,ecc_level => l,mask => 5,
+                       size => 29,modules => 25,quiet_zone => 2,
+                       ecc_spec => [...],recovery => 96}}]
 
 %% the same coder with every setting at its default
 2> qrcode:encode(<<"123456">>).
-[{29,29,<<0,12,...>>}]
+[{29,29,<<0,12,...>>,#{version => 2,ecc_level => h,...}}]
 ```
 
-Settings of the QR code
------------------------
+The last element is what the coder settled on: the version and the level
+the text was fitted into, the mask it chose, the size of the symbol with
+and without its quiet zone, the blocks of its error correction, and
+`recovery` — the number of modules that coding brings back.  A symbol is
+still a symbol without it, and every reader of the bitmap works with the
+three first elements alone.
 
-| setting           | values                      | default                        |
-|-------------------|-----------------------------|--------------------------------|
-| `ecc_level`       | `l`, `m`, `q`, `h`          | `h`                            |
-| `version`         | 1..40                       | the smallest version that fits |
-| `quiet_zone_size` | modules, 0 and up           | 4                              |
-| `structured`      | `true`, `false`             | `false`                        |
-| `format`          | `none`, `gs1`, `{aim, Ind}` | `none`                         |
-| `eci`             | 0..16777215                 | 3, the interpretation of QR    |
+## Working with a QR code
 
-The version of a QR code and its error correction level are chosen as
-follows:
+A QR code is the one code of this library that has a life of its own: the
+symbol it carries is chosen from forty versions and four levels of
+protection, its message is built of segments in four modes, and its
+picture is plain squares unless you ask for something else.  This section
+is about the two halves of that work — the coder of `qrcode`, which
+settles what the symbol says, and the decorator of `qr_decor`, which
+draws the same symbol in another way.
+
+### The coder
+
+| setting           | values                        | default of the library  |
+|-------------------|-------------------------------|-------------------------|
+| `ecc_level`       | `l`, `m`, `q`, `h`            | `h`                     |
+| `version`         | 1..40                         | the smallest that fits  |
+| `quiet_zone_size` | modules, 0 and up             | 4                       |
+| `structured`      | `true`, `false`               | `false`                 |
+| `format`          | `none`, `gs1`, `{aim, Ind}`   | `none`                  |
+| `eci`             | 0..16777215                   | 3, Latin-1              |
+
+Each of them is described where it works, below.
+
+### The version and the level
+
+The version of a symbol and its level of protection are chosen together,
+and what you name decides how much of the choice is left to the library:
 
 - you name neither — the strongest protection, in the smallest code that
   still fits the text;
@@ -82,7 +101,52 @@ follows:
 - you name the size only — the best protection that still fits the text
   into that size;
 - you name both — both are used.  The size is never quietly increased:
-  if the text does not fit, that is reported instead.
+  when the text does not fit into it, the coder says so instead of
+  making the symbol bigger.
+
+The level is what protects the message, and it is paid for in modules:
+
+| level | the part of the symbol spent on protection | where it belongs |
+|-------|--------------------------------------------|------------------|
+| `l`   | about 7%                                   | a screen, a clean print |
+| `m`   | about 15%                                  | a good default |
+| `q`   | about 25%                                  | packaging, handling |
+| `h`   | about 30%                                  | a symbol that may get damaged |
+
+The same text of 20 bytes asked for at the weakest and at the strongest
+level gives two symbols of a different size:
+
+```erlang
+1> [{_, _, _, Info1}] = qrcode:encode(<<"https://example.com/">>,
+                                      #{ecc_level => l, quiet_zone_size => 2}).
+2> Info1.
+#{size => 29, version => 2, mask => 1, modules => 25, ecc_level => l,
+  ecc_spec => [{1,44,34}], quiet_zone => 2, recovery => 40}
+
+3> [{_, _, _, Info2}] = qrcode:encode(<<"https://example.com/">>,
+                                      #{ecc_level => h, quiet_zone_size => 2}).
+4> Info2.
+#{size => 33, version => 3, mask => 4, modules => 29, ecc_level => h,
+  ecc_spec => [{2,35,13}], quiet_zone => 2, recovery => 176}
+```
+
+| the same text at `l` | the same text at `h` |
+|----------------------|----------------------|
+| ![at l](docs/qr_level_l.png) | ![at h](docs/qr_level_h.png) |
+
+`recovery` is the number of modules the coding of that version and level
+brings back, and it is the number a logo placed over the middle of the
+symbol has to stay within.
+
+### The quiet zone
+
+`quiet_zone_size` frames the symbol with that many modules of the light
+color on every side.  The standard asks for four and the library gives
+four; a symbol printed on a colored background is safer with more, and a
+symbol that has to fit a small place on a screen can do with two, which
+is what the pictures above are drawn with — `#{quiet_zone_size => 2}`.
+
+### A set of symbols
 
 A single QR symbol holds at most a few hundred characters.  A longer text
 is carried by a set of symbols instead: ask for it with
@@ -93,14 +157,22 @@ of the symbols would follow from the tables of the library rather than
 from what you asked for.
 
 ```erlang
-%% several symbols of 41 by 41 modules, in the order of the set
-Symbols = qrcode:encode(LongText, #{structured => true, version => 4}),
-[list(png:save("qr" ++ integer_to_list(N) ++ ".png", W, H, B, grayscale, 1))
- || {N, {W,H,B}} <- lists:zip(lists:seq(1, length(Symbols)), Symbols)].
+%% four hundred bytes as a set of symbols of 41 by 41 modules
+1> Symbols = qrcode:encode(LongText, #{structured => true, version => 4}).
+[_, _, _, ...]
+
+2> [png:save("qr" ++ integer_to_list(N) ++ ".png", W, H, B, grayscale, 1)
+     || {N, {W, H, B, _}} <- lists:zip(lists:seq(1, length(Symbols)), Symbols)].
 ```
 
-The message of a QR code
-------------------------
+| the first of the set | the second | the last |
+|----------------------|------------|----------|
+| ![part 1](docs/qr_set_1.png) | ![part 2](docs/qr_set_2.png) | ![part 3](docs/qr_set_3.png) |
+
+A reader shown one of these alone reads a symbol whose data begins with
+the header of a set, and asks for the rest of it.
+
+### The message of a QR code
 
 A QR code carries a message.  A message whose modes you want to control is
 given as a list of segments: `{Mode, Data}` with the mode `numeric`,
@@ -115,54 +187,69 @@ alphanumeric mode or the GS byte of the byte mode — so that the plan you
 can look at holds segments only.  A plain binary is one `auto` segment,
 the simplest way to give a text.
 
-The whole way of the message, from what you give to what you get:
+The whole way of the message, from what you give to what you get.
+
+What you give is a message — a list of segments — and the settings that
+shape it.  The two are chosen apart: any segment may carry any setting.
+
+| the message, as segments                | the settings you name           |
+|-----------------------------------------|---------------------------------|
+| `{numeric, Bin}`                        | `format => none`                |
+| `{alphanumeric, Bin}`                   | `eci => N` — the interpretation |
+| `{byte, Bin}`                           | of the bytes                    |
+| `{byte, Eci, Bin}`                      | `structured => true`            |
+| `{auto, Bin}`, or a blob divided at the | `version`, `ecc_level`          |
+| GS character                            |                                 |
+
+The coder then walks it through three stages:
 
 ```
-what you give                            the settings you name
-──────────────────────────────────────    ─────────────────────────────────
-{numeric, Bin} | {alphanumeric, Bin} |   format => none | gs1 | {aim, Ind}
-{byte, Bin} | {byte, Eci, Bin} |         eci => N        (the interpretation
-{auto, Bin}, or a blob divided           of the bytes)   structured => true
-at the GS character
-                                         version         ecc_level
-                 │
-                 ▼
-  ┌────────────────────────────────────────────────────────────────────┐
-  │ the plan: the modes settled (auto is optimized over the character  │
-  │ classes), the separators folded into the % and GS data of the      │
-  │ segments, the interpretation of every byte segment settled         │
-  └────────────────────────────────────────────────────────────────────┘
-                 │
-                 ▼   cut, when asked, into what one symbol carries
-  ┌────────────────────────────────────────────────────────────────────┐
-  │ the bits of one symbol:                                            │
-  │                                                                    │
-  │ [set header] [format marker] [segments]              [term] [pad]  │
-  │  20 bits, a   0101 for GS1,    each segment:          ≤ 4   0xEC,  │
-  │  set only     1001 + byte      [ECI header?] +        bits  0x11   │
-  │               for AIM          mode + count + data                 │
-  └────────────────────────────────────────────────────────────────────┘
-                 │
-                 ▼
-  the recovery codes, the matrix of modules, the best of the eight
-  masks, the quiet zone
-                 │
-                 ▼
-[{Width, Height, Bitmap}] — one symbol, or the parts of a set
-in their order
+            what you give
+                  │
+                  ▼
+  ┌───────────────────────────────────────────────────────────┐
+  │  1. the plan                                              │
+  │     the modes settled — auto is optimized over the        │
+  │     character classes; the separators folded into the %   │
+  │     and GS data of the segments; the interpretation of    │
+  │     every byte segment settled                            │
+  └───────────────────────────────────────────────────────────┘
+                  │
+                  ▼   cut, when asked, into what one symbol carries
+  ┌───────────────────────────────────────────────────────────┐
+  │  2. the bits of one symbol, in order                      │
+  │                                                           │
+  │     [set header]    20 bits, only for a set               │
+  │     [format marker] 0101 for GS1, 1001 + byte for AIM     │
+  │     [segments]      each: [ECI header?] + mode + count    │
+  │                   + data                                  │
+  │     [term]          at most 4 bits                        │
+  │     [pad]           0xEC, 0x11                            │
+  └───────────────────────────────────────────────────────────┘
+                  │
+                  ▼
+  ┌───────────────────────────────────────────────────────────┐
+  │  3. the symbol                                            │
+  │     the recovery codes, the matrix of modules, the best   │
+  │     of the eight masks, the quiet zone                    │
+  └───────────────────────────────────────────────────────────┘
+                  │
+                  ▼
+     [{Width, Height, Bitmap}] — one symbol, or the parts of
+     a set in their order
 ```
 
 Examples of the modes and their combinations:
 
 ```erlang
 %% a plain text: one auto segment, the coder chooses the modes
-[{W, H, B}] = qrcode:encode(<<"Order 42, ship by Dec 31">>).
+[{W, H, B, _Info}] = qrcode:encode(<<"Order 42, ship by Dec 31">>).
 
 %% the modes you name yourself, mixed in one message
 qrcode:encode([{numeric,      <<"4006381333931">>},
-                   {alphanumeric, <<"ABC-123">>},
-                   {byte,         <<0, 255>>}],
-                  #{ecc_level => m}).
+               {alphanumeric, <<"ABC-123">>},
+               {byte,         <<0, 255>>}],
+               #{ecc_level => m}).
 
 %% auto, where the coder switches the mode at a boundary of the classes
 qrcode:encode([{auto, <<"AB1234567890AB">>}]).
@@ -178,7 +265,7 @@ Date   = <<"17261231">>,
 Batch  = <<"10ABC123">>,
 Serial = <<"21XY7">>,
 qrcode:encode(<<Gtin/binary, Date/binary, Batch/binary, 16#1D, Serial/binary>>,
-                  #{format => gs1}).
+              #{format => gs1}).
 
 %% AIM application specifications: the second position, the mode 1001 and
 %% the application indicator — a number 0..99 or a letter of the Latin
@@ -195,7 +282,7 @@ qrcode:encode([{byte, CyrillicIn8859_5}], #{eci => 7}).
 %% a long GS1 message as a set: every symbol of the set carries the format
 %% marker, and the parts agree on the parity byte of the set
 qrcode:encode(LongGs1Message, #{format => gs1, structured => true,
-                                    version => 4}).
+                                version => 4}).
 ```
 
 `format` names the format of the whole message — the FNC1 header of
@@ -216,47 +303,220 @@ how the separators are folded, what the parity byte of a set counts — follow
 the standard, ISO/IEC 18004, and are named by their clause wherever the
 code says them.
 
-What the QR coder does, and does not do
----------------------------------------
+### What the coder does, and does not do
 
 - A set of one symbol is still a set.  With `structured => true` you always
-  get the set header, even when the text fits into one symbol: the field of
-  8.2 counts the symbols of a set from one, so a single symbol of a set is a
-  legal code, and it is not quietly turned into a plain symbol.  The header
-  costs 20 bits of the data of that symbol, so ask for a set only when you
-  mean one; without the setting the same text gives a plain symbol.
+get the set header, even when the text fits into one symbol: the field of
+8.2 counts the symbols of a set from one, so a single symbol of a set is a
+legal code, and it is not quietly turned into a plain symbol.  The header
+costs 20 bits of the data of that symbol, so ask for a set only when you
+mean one; without the setting the same text gives a plain symbol.
 - A set needs the `version` named.  The library will not choose it for you,
-  because the size of a symbol is what says how many symbols the set has.
+because the size of a symbol is what says how many symbols the set has.
 - An empty message is a symbol: its data is the terminator alone, and a
-  reader reads it back as an empty text.  An empty *list* of segments is not
-  an empty message but no message, and is refused.
+reader reads it back as an empty text.  An empty *list* of segments is not
+an empty message but no message, and is refused.
 - A byte of zero is ordinary data.  It stands in the codewords of the symbol
-  like any other byte; readers that cut the text at the first zero read
-  their own way, not the standard's.
+like any other byte; readers that cut the text at the first zero read
+their own way, not the standard's.
 - No interpretation of the bytes is named unless you name it.  Byte data
-  under the default interpretation of the standard — ISO/IEC 8859-1 — is
-  written without an ECI header, which is what the standard asks for and
-  keeps the symbol small.  To be read as UTF-8 or as a Cyrillic set, name
-  the interpretation: `#{eci => 26}`, or `{byte, Eci, Data}` for one
-  segment; the numbers are listed in The ECI numbers.
+under the default interpretation of the standard — ISO/IEC 8859-1 — is
+written without an ECI header, which is what the standard asks for and
+keeps the symbol small.  To be read as UTF-8 or as a Cyrillic set, name
+the interpretation: `#{eci => 26}`, or `{byte, Eci, Data}` for one
+segment; the numbers are listed in The ECI numbers.
 - The modes of an `auto` segment are chosen by a search over the boundaries
-  of the character classes, which is a heuristic: the result is a valid and
-  small symbol, but it is not promised to be the smallest one possible.  A
-  `version` and an `ecc_level` you name are always kept; when the text does
-  not fit into them, the coder reports it rather than making the symbol
-  bigger.
+of the character classes, which is a heuristic: the result is a valid and
+small symbol, but it is not promised to be the smallest one possible.  A
+`version` and an `ecc_level` you name are always kept; when the text does
+not fit into them, the coder reports it rather than making the symbol
+bigger.
 - The library knows the *format* of GS1 and AIM messages, not the table of
-  application identifiers: it puts the format marker and the separators you
-  gave it into the data, and neither checks your fields nor inserts a
-  separator your message needs between them.
+application identifiers: it puts the format marker and the separators you
+gave it into the data, and neither checks your fields nor inserts a
+separator your message needs between them.
 - Not implemented: Micro QR codes and the Kanji mode.
 - Only `encode/1` and `encode/2` are a stable interface.  The other
-  exported names exist for the test suite, which checks the plan, the bits
-  and the tables of the coder one stage at a time, and they may change
-  without notice.
+exported names exist for the test suite, which checks the plan, the bits
+and the tables of the coder one stage at a time, and they may change
+without notice.
 
-Settings of the PDF417 code
----------------------------
+### The decorator
+
+The picture a QR code answers with is a bitmap of squares.  `qr_decor`
+draws the same symbol with the squares replaced by other figures, in other
+colors, and with a place left free over its middle for a logo.  It takes
+the symbol as `qrcode` reports it and changes nothing of the symbol
+itself: every module keeps its place, and the quiet zone the coder put
+around it stays the background.  The decorator only paints — it answers
+with the picture, and the writer of PNG puts it into a file, as it does
+for every other code of this library.
+
+```erlang
+%% the symbol of a text, drawn of rounded squares with rounded eyes
+1> [Symbol] = qrcode:encode(<<"https://example.com">>, #{ecc_level => h}).
+2> {W, H, Samples} = qr_decor:paint(Symbol, #{shape => rounded, radius => 0.35,
+                                              gap => 0.08, eye => rounded,
+                                              eye_radius => 2.5}).
+3> png:save_rgb("qr.png", W, H, Samples).
+ok
+
+%% the same in circles, with a place of 9 by 9 modules left for a logo
+4> {W2, H2, Samples2} = qr_decor:paint(Symbol, #{shape => circle, gap => 0.1,
+                                                 eye => circle,
+                                                 logo_modules => 9}).
+5> png:save_rgb("qr2.png", W2, H2, Samples2).
+ok
+```
+
+| setting        | values                                      | default       |
+|----------------|---------------------------------------------|---------------|
+| `scale`        | pixels per module                           | 8             |
+| `shape`        | `square`, `circle`, `rounded`, `squircle`   | `square` |
+| `gap`          | 0..0.5 of a module left free around it      | 0.0 |
+| `radius`       | 0..0.5 of a module, the rounded corners     | 0.25 |
+| `eye`          | `square`, `rounded`, `circle`               | `square` |
+| `eye_radius`   | 0..3.5 modules, the rounding of an eye      | 2.0 |
+| `eye_overlap`  | 0..1 modules, the ring of an eye thickened  | 0.0 |
+| `antialias`    | the edges drawn in shades, or in two colors | true |
+| `background`   | `{R, G, B}`                                 | `{255,255,255}` |
+| `foreground`   | `{R, G, B}`                                 | `{0, 0, 0}` |
+| `logo_modules` | a number of modules, or `{W, H}`            | undefined |
+
+The shape of a module is a matter of taste, the shape of an eye is not.  A
+reader finds a QR symbol by the finder patterns of 7.3.2 and measures the
+runs of dark and light modules along a row through their middle, so those
+runs have to stay continuous.  The eyes therefore have their own settings
+and are always drawn as one figure each, never as a mosaic of modules:
+`shape`, `gap` and `radius` reach the eyes as little as the eyes reach the
+modules around them.  A client who wants the same look everywhere writes
+the two settings alike — `shape => circle, eye => circle`.  `eye_overlap`
+thickens the ring of an eye from both sides at once, which is what a small
+picture of the symbol loses first.
+
+The middle of a symbol is where the codewords of the error correction
+live: ask for the level you need before leaving a place there, or keep the
+place small.  `logo_modules` names it — a number for a square box, or the
+two sides of a rectangular one — and the painter switches off every module
+under that box whole, so the box stands on the grid of the symbol and no
+edge of a logo ever cuts a module in two.  The box is centered: its corner
+sits at `(Modules - Width) div 2` from the edge, in modules.
+
+The size is the caller's decision, and there is no default and no guess:
+how much of the symbol a logo may take is a decision about the message,
+not about the picture.  What the decision weighs is `recovery` in the map
+the coder reports — the number of modules the error correction of this
+version and level brings back.  A box of `Side` by `Side` modules covers
+that many of them, and a symbol dressed within that number stays readable.
+
+The painter only leaves the place empty; it does not draw an image into
+it.  Scaling a picture into a box of modules needs a resampler, and a
+resampler belongs to whoever draws the picture, not to a library of
+symbologies.  Lay the image in afterwards, at the size of the box times
+`scale`.
+
+```erlang
+%% the picture of a symbol, and the file built from it
+1> {W, H, Samples} = qr_decor:paint(Symbol, Options).
+2> png:save_rgb("qr.png", W, H, Samples).
+ok
+```
+
+`paint/2` answers with the width, the height and the samples of the
+picture — three bytes per pixel, the rows in order; the writer of PNG
+turns them into a file, as it does for every other code.
+
+### The shapes of a module
+
+| `square` | `rounded` | `circle` | `squircle` |
+|----------|-----------|----------|------------|
+| ![square](docs/decor_square.png) | ![rounded](docs/decor_rounded.png) | ![circle](docs/decor_circle.png) | ![squircle](docs/decor_squircle.png) |
+
+The same three at `scale => 16`, where the cut of the corners is seen:
+
+| `square` | `squircle` | `circle` |
+|----------|------------|----------|
+| ![square](docs/decor_square_big.png) | ![squircle](docs/decor_squircle_big.png) | ![circle](docs/decor_circle_big.png) |
+
+`shape` names the figure a module is drawn as.  `radius` says how far the
+corners of `rounded` are cut, as a part of a module; the other three
+figures take the whole module and do not ask for it.
+
+`rounded` and `squircle` cut the same corners in two different ways.  A
+`rounded` module is a square with four quarter-discs of `radius` cut out
+of its corners: its edge is a straight side, then an arc, then a straight
+side again, and the arc begins where the side ends.  A `squircle` is the
+superellipse |x|⁴ + |y|⁴ = r⁴ inscribed in the module: its edge is one
+curve, bending away from the square as soon as it leaves the middle of a
+side and flattening back into it.  The two keep almost the same area —
+at `radius => 0.25` they keep the same 96% of the module — and differ
+where the corner is: along the diagonal a `rounded` module of 0.25 keeps
+0.603 of a module from the center, a squircle 0.595, a square 0.707 and a
+disc 0.5.  What the superellipse buys is the look: no seam where the arc
+meets the side.  What `rounded` buys is the knob — `radius => 0` is a
+square, `radius => 0.5` is a disc, and the squircle has no such setting.
+
+| `rounded`, `radius => 0.1` | `rounded`, `radius => 0.4` | `squircle` |
+|----------------------------|----------------------------|------------|
+| ![r01](docs/decor_rounded_r01_big.png) | ![r04](docs/decor_rounded_r04_big.png) | ![squircle](docs/decor_squircle_big.png) |
+
+Between a square and a disc a disc keeps 86% of the area of a square, a
+squircle 95%.  `gap` cuts the background between the figures, also as a
+part of a module, and past 0.5 the figures stop touching one another at
+all.
+
+| `gap => 0.0` | `gap => 0.15` |
+|--------------|---------------|
+| ![circle](docs/decor_circle.png) | ![gap](docs/decor_gap.png) |
+
+### The eyes
+
+| `eye => square` | `eye => rounded` | `eye => circle` | `eye => circle`, `eye_overlap => 0.35` |
+|-----------------|------------------|-----------------|----------------------------------------|
+| ![square](docs/decor_eye_square.png) | ![rounded](docs/decor_eye_rounded.png) | ![circle](docs/decor_eye_circle.png) | ![thick](docs/decor_eye_thick.png) |
+
+All four are the same symbol with the same `shape => circle` and
+`gap => 0.1` over its modules: only the three eyes change.  The last one
+is the same symbol printed small, where the ring of an eye is what a
+reader loses first, and `eye_overlap` is what gives it back.
+
+### The colors and the edges
+
+| `background => {247, 243, 235}`, `foreground => {21, 58, 85}` | `antialias => false` | `antialias => true` |
+|---------------------------------------------------------------|----------------------|---------------------|
+| ![colors](docs/decor_colors.png) | ![hard](docs/decor_hard_edges.png) | ![soft](docs/decor_soft_edges.png) |
+
+The two last pictures are drawn at `scale => 4`, four pixels to a module,
+which is where the choice of `antialias` is seen: with it the edges of a
+circle are drawn in shades, without it they are staircases.  At
+`scale => 8` and above the difference is small, and a symbol meant to be
+printed may be drawn without it, in two colors only.
+
+### A place for a logo
+
+| `logo_modules => 9` | all the settings together |
+|---------------------|---------------------------|
+| ![hole](docs/decor_logo_hole.png) | ![all](docs/decor_all.png) |
+
+The last picture names the settings of both halves at once, from a
+symbol asked for at level `h` so that the place of 11 by 11 modules is
+covered by its recovery:
+
+```erlang
+1> [Symbol] = qrcode:encode(<<"https://example.com/">>, #{ecc_level => h}).
+2> {W, H, Samples} = qr_decor:paint(Symbol,
+                                    #{scale => 10, shape => squircle,
+                                      radius => 0.4, gap => 0.1,
+                                      eye => rounded, eye_radius => 2.0,
+                                      eye_overlap => 0.25,
+                                      logo_modules => 11,
+                                      background => {250, 250, 250},
+                                      foreground => {18, 33, 66}}).
+3> png:save_rgb("qr.png", W, H, Samples).
+ok
+```
+
+## Settings of the PDF417 code
 
 A PDF417 symbol is a rectangle of rows and columns of codewords; the
 coder answers with a list of symbols here too, one per symbol of a set.
@@ -266,20 +526,19 @@ coder answers with a list of symbols here too, one per symbol of a set.
 [{191,35,<<0,0,0,...>>}]
 ```
 
-| setting           | values          | default                              |
-|-------------------|-----------------|--------------------------------------|
-| `ecc_level`       | 0..8            | E.1 for a free matrix; strongest fit |
-|                   |                 | for a pinned matrix                  |
-| `rows`            | 3..90           | the smallest that fits               |
-| `columns`         | 1..30           | the smallest that fits               |
-| `row_height`      | modules, 3..100 | 5                                    |
-| `quiet_zone`      | modules, 2..100 | 10                                   |
-| `structured`      | `true`, `false` | `false`                              |
-| `macro_file_name` | binary          | not written                          |
-| `macro_sender`    | binary          | not written                          |
-| `macro_addressee` | binary          | not written                          |
-| `macro_timestamp` | integer         | not written                          |
-| `macro_checksum`  | `true`, `false` | `false`                              |
+| setting             | values                                          | default                                                    |
+|---------------------|-------------------------------------------------|------------------------------------------------------------|
+| `ecc_level`         | 0..8                                            | E.1 for a free matrix, the strongest fit for a pinned one  |
+| `rows`              | 3..90                                           | the smallest that fits                                     |
+| `columns`           | 1..30                                           | the smallest that fits                                     |
+| `row_height`        | modules, 3..100                                 | 5                                                          |
+| `quiet_zone`        | modules, 2..100                                 | 10                                                         |
+| `structured`        | `true`, `false`                                 | `false`                                                    |
+| `macro_file_name`   | binary                                          | not written                                                |
+| `macro_sender`      | binary                                          | not written                                                |
+| `macro_addressee`   | binary                                          | not written                                                |
+| `macro_timestamp`   | integer                                         | not written                                                |
+| `macro_checksum`    | `true`, `false`                                 | `false`                                                    |
 
 An explicitly named `ecc_level` is always kept.  If both `rows` and
 `columns` are given, the matrix is known and automatic error correction
@@ -303,8 +562,7 @@ modules of the light zone on every side.  The standard asks for ten
 modules of the quiet zone and for a row at least three times as high as
 it is wide.
 
-The message of a PDF417 code
-----------------------------
+## The message of a PDF417 code
 
 A PDF417 message is a list of pieces, each piece carried in one of the
 three compaction modes of 5.4.1.1: `text`, `digit` or `byte`.  A bare
@@ -332,8 +590,7 @@ number the bytes are written without any header, which is what the
 standard asks for and keeps the symbol small.  The numbers of the common
 character sets are listed in The ECI numbers.
 
-A set of symbols: Macro PDF417
-------------------------------
+## A set of symbols: Macro PDF417
 
 A text longer than one symbol carries is divided between the symbols of
 a set: ask for it with `structured => true` and name the matrix — both
@@ -353,9 +610,9 @@ the strongest it does carry.
 ```erlang
 %% several symbols, in the order of the set
 Symbols = pdf417:encode(LongText, #{structured => true,
-                                        rows => 10, columns => 10}),
-[lists:foreach(fun({N, {W,H,B}}) ->
-     png:save("part" ++ integer_to_list(N) ++ ".png", W, H, B, grayscale, 1)
+                                    rows => 10, columns => 10}),
+[lists:foreach(fun({N, {W, H, B}}) ->
+    png:save("part" ++ integer_to_list(N) ++ ".png", W, H, B, grayscale, 1)
  end, lists:zip(lists:seq(1, length(Symbols)), Symbols))].
 ```
 
@@ -369,21 +626,21 @@ The block may carry more — the optional fields of annex H, each of them
 introduced by the designator 923 and its own designator from table H.1.
 The library writes the ones you name:
 
-| option            | field            | designator |
-|-------------------|------------------|------------|
-| `macro_file_name` | name of the file | 0          |
-| `macro_sender`    | sender           | 3          |
-| `macro_addressee` | addressee        | 4          |
-| `macro_timestamp` | moment of creation | 2        |
-| `macro_checksum`  | CRC-16 of the whole file | 6  |
+| option            | field                     | designator |
+|-------------------|---------------------------|------------|
+| `macro_file_name` | name of the file          | 0          |
+| `macro_sender`    | sender                    | 3          |
+| `macro_addressee` | addressee                 | 4          |
+| `macro_timestamp` | moment of creation        | 2          |
+| `macro_checksum`  | CRC-16 of the whole file  | 6          |
 
 ```erlang
 %% a set whose symbols say what file they belong to and who sent it
 pdf417:encode([{text, <<"Hello, world!">>}],
-                  #{structured => true, rows => 10, columns => 10,
-                    macro_file_name => <<"HELLO.TXT">>,
-                    macro_sender    => <<"CEN BE">>,
-                    macro_checksum  => true}).
+              #{structured => true, rows => 10, columns => 10,
+                macro_file_name => <<"HELLO.TXT">>,
+                macro_sender    => <<"CEN BE">>,
+                macro_checksum  => true}).
 ```
 
 The name, the sender and the addressee are written in text mode, the
@@ -392,39 +649,37 @@ is encoded exactly as it was before they existed: the fields go between
 the number of segments and the terminator, and there is nothing between
 them when none was asked for.
 
-What the PDF417 coder does, and does not do
--------------------------------------------
+## What the PDF417 coder does, and does not do
 
 - A PDF417 symbol holds at most 925 codewords of data; the size of the
-  matrix and the level of protection trade against each other, and the
-  coder chooses between them as described above.
+matrix and the level of protection trade against each other, and the
+coder chooses between them as described above.
 - A set needs both `rows` and `columns`.  The library will not choose
-  them: the size of a symbol says how many symbols the set has, and a
-  set whose parts have different sizes cannot be put back together.
+them: the size of a symbol says how many symbols the set has, and a
+set whose parts have different sizes cannot be put back together.
 - The macro fields are written into the control block, but the library
-  does not check them: it does not know whether the sender you named is
-  a real one, and `macro_checksum => true` means "compute the CRC over
-  the data you gave me", not "this file is intact".
+does not check them: it does not know whether the sender you named is
+a real one, and `macro_checksum => true` means "compute the CRC over
+the data you gave me", not "this file is intact".
 - The fields of annex H ride in the **first** symbol of the set, one copy
-  each.  The standard leaves their place to the encoder (H.4 shows them in
-  the first symbol, H.6.1 lets a decoder gather them from any symbol of the
-  set), and only the number of segments is repeated, since H.2.3 asks for
-  that in every segment once it is used at all.  A decoder that reads one
-  symbol of a set on its own sees the fields only in the first of them.
+each.  The standard leaves their place to the encoder (H.4 shows them in
+the first symbol, H.6.1 lets a decoder gather them from any symbol of the
+set), and only the number of segments is repeated, since H.2.3 asks for
+that in every segment once it is used at all.  A decoder that reads one
+symbol of a set on its own sees the fields only in the first of them.
 - The library writes an ECI number, it does not know the character set
-  behind it: it neither recodes a text from one set to another nor checks
-  that the bytes are legal in the set the number names.  A number outside
-  0..811799 is refused, a number inside it is written as table 8 says.
+behind it: it neither recodes a text from one set to another nor checks
+that the bytes are legal in the set the number names.  A number outside
+0..811799 is refused, a number inside it is written as table 8 says.
 - Not implemented: the generalized interpretation (GLI, 5.5 and annex M),
-  the compact form of 5.12, the composite component of 5.13, and the
-  codeword 921 of the reader initialization.
+the compact form of 5.12, the composite component of 5.13, and the
+codeword 921 of the reader initialization.
 - Only `encode/1` and `encode/2` are a stable interface.  The other
-  exported names exist for the test suite, which checks the codewords, the
-  row indicators and the control block against the tables of the standard,
-  and they may change without notice.
+exported names exist for the test suite, which checks the codewords, the
+row indicators and the control block against the tables of the standard,
+and they may change without notice.
 
-The ECI numbers
----------------
+## The ECI numbers
 
 | ECI  | the bytes mean               | note                                        |
 |------|------------------------------|---------------------------------------------|
@@ -463,8 +718,7 @@ The ECI numbers
 | 34   | UTF-32, big endian           |                                             |
 | 35   | UTF-32                       |                                             |
 
-Tests
------
+## Tests
 
 ```bash
 rebar3 ct        # run the test suites
@@ -476,8 +730,8 @@ produces, the file built from it, and the answer it gives to a text it
 cannot encode.  The details of each code — its tables, its error
 correction, its masks — are checked in the suites of that code itself.
 
-License
--------
+## License
 
 This project is licensed under the MIT License — see the
 [LICENSE](LICENSE) file for details.
+
