@@ -114,9 +114,23 @@
 -type segment() :: binary() | {compaction() | auto, binary()}
                  | {byte, eci(), binary()}.
 
-%% A symbol the coder reports: the size of the bitmap in modules and the
-%% modules themselves, the dark module being 1.
--type symbol() :: {pos_integer(), pos_integer(), bitstring()}.
+%% A symbol the coder reports: the size of the bitmap in modules, the modules
+%% themselves (the dark module being 1), and the map of what the coder settled
+%% on for this message — the matrix and the level it was cut to, the geometry
+%% of the picture, and how much of it the error correction can bring back.
+-type symbol() :: {pos_integer(), pos_integer(), bitstring(), symbol_info()}.
+
+%% What the coder chose, and what the symbol can afford to lose.  `recovery'
+%% is the number of codewords the error correction of this level restores, and
+%% it is the budget a damaged symbol lives within.
+-type symbol_info() :: #{rows => pos_integer(),
+                         columns => pos_integer(),
+                         ecc_level => ecc_level(),
+                         row_height => pos_integer(),
+                         quiet_zone => pos_integer(),
+                         data => non_neg_integer(),
+                         ecc => non_neg_integer(),
+                         recovery => non_neg_integer()}.
 
 %% The matrix and the error correction level one symbol is cut to: the
 %% numbers of 4.5 d) and of 5.7.1 the plan settled on, and the padding
@@ -1543,7 +1557,19 @@ symbol(Codewords, Control, #{rows := RowsNum, columns := ColsNum,
                                   RowHeight, QuietZone),
     Width = bit_size(hd(BitmapList)),
     Height = length(BitmapList),
-    {Width, Height, list_to_bitstring(BitmapList)}.
+    {Width, Height, list_to_bitstring(BitmapList),
+     #{rows => RowsNum, columns => ColsNum, ecc_level => EccLevel,
+       row_height => RowHeight, quiet_zone => QuietZone,
+       data => length(DataAndPad), ecc => length(EccCodewords),
+       recovery => recovery(EccLevel)}}.
+
+%% How many codewords the error correction of a level brings back.  It is made
+%% of `ecc_size' check codewords and, being a Reed-Solomon code, fixes up to
+%% half of them: a symbol that loses fewer codewords than this is still
+%% readable.
+-spec recovery(ecc_level()) -> non_neg_integer().
+recovery(Level) ->
+    ecc_size(Level) div 2.
 
 %% 5.13, H.2: the message is divided between the symbols of a Macro PDF417
 %% set, and every symbol carries a macro control block of its own.  H.3: the

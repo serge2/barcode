@@ -78,7 +78,7 @@ symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Options, Width, Height}) ->
               [Symbol] = pdf417:encode(Text, Options),
-              {ReportedWidth, ReportedHeight, Bitmap} = Symbol,
+              {ReportedWidth, ReportedHeight, Bitmap, _} = Symbol,
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width * Height, bit_size(Bitmap))
       end,
@@ -90,7 +90,7 @@ png_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, Options, _Width, _Height}) ->
               [Symbol] = pdf417:encode(Text, Options),
-              {W, H, Bitmap} = Symbol,
+              {W, H, Bitmap, _} = Symbol,
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),
@@ -192,7 +192,7 @@ structured_set(_Config) ->
     Symbols = pdf417:encode([{byte, Text}],
                                  #{structured => true, rows => 30, columns => 30}),
     ?assert(length(Symbols) > 1),
-    lists:foreach(fun({Width, Height, Bitmap}) ->
+    lists:foreach(fun({Width, Height, Bitmap, _}) ->
                           ?assertEqual(Width * Height, bit_size(Bitmap))
                   end,
                   Symbols),
@@ -200,7 +200,7 @@ structured_set(_Config) ->
     %% matrix is pinned, so the automatic level is the strongest one that
     %% fits: level 8 here, and twelve symbols rather than six at level 5.
     ?assertEqual(lists:duplicate(12, {599, 170}),
-                 [{Width, Height} || {Width, Height, _} <- Symbols]),
+                 [{Width, Height} || {Width, Height, _, _} <- Symbols]),
     ?assertEqual(Symbols,
                  pdf417:encode([{byte, Text}],
                                    #{structured => true, rows => 30, columns => 30,
@@ -330,7 +330,7 @@ matrix_and_level_errors(_Config) ->
 %% row of at least three modules, 5.8.3 for a zone of at least two.
 row_height_and_quiet_zone(_Config) ->
     Shape = fun(RowHeight, Zone) ->
-                    [{W, H, Bitmap}] = pdf417:encode(
+                    [{W, H, Bitmap, _}] = pdf417:encode(
                                          <<"Hello">>,
                                          #{rows => 3, columns => 3,
                                            row_height => RowHeight,
@@ -467,5 +467,5 @@ accepted() ->
 
 %% The size of the symbol the coder reports, in modules.
 shape(Text, Options) ->
-    [{Width, Height, _} | _] = pdf417:encode(Text, Options),
+    [{Width, Height, _, _} | _] = pdf417:encode(Text, Options),
     {Width, Height}.

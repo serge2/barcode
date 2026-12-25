@@ -523,8 +523,16 @@ coder answers with a list of symbols here too, one per symbol of a set.
 
 ```erlang
 1> pdf417:encode(<<"Hello, world!">>).
-[{191,35,<<0,0,0,...>>}]
+[{191,35,<<0,0,0,...>>,
+  #{rows => 3, columns => 6, ecc_level => 2, row_height => 5, quiet_zone => 10,
+    data => 10, ecc => 8, recovery => 4}}]
 ```
+
+The fourth element is what the coder settled on: the matrix the symbol was cut
+to (`rows`, `columns`), the level of protection (`ecc_level`), the geometry of
+the picture (`row_height`, `quiet_zone`), and how much of it the error
+correction can bring back — `data` and `ecc` codewords, and `recovery`, the
+number of codewords a damaged symbol can still lose and be read.
 
 | setting             | values                                          | default                                                    |
 |---------------------|-------------------------------------------------|------------------------------------------------------------|
@@ -611,7 +619,7 @@ the strongest it does carry.
 %% several symbols, in the order of the set
 Symbols = pdf417:encode(LongText, #{structured => true,
                                     rows => 10, columns => 10}),
-[lists:foreach(fun({N, {W, H, B}}) ->
+[lists:foreach(fun({N, {W, H, B, _}}) ->
     png:save("part" ++ integer_to_list(N) ++ ".png", W, H, B, grayscale, 1)
  end, lists:zip(lists:seq(1, length(Symbols)), Symbols))].
 ```
@@ -678,6 +686,43 @@ codeword 921 of the reader initialization.
 exported names exist for the test suite, which checks the codewords, the
 row indicators and the control block against the tables of the standard,
 and they may change without notice.
+
+## The decoration of a PDF417 code
+
+The picture a PDF417 code answers with is a bitmap of bars.  `pdf417_decor`
+paints the same symbol again, larger and in the colors a caller asks for.
+It takes the symbol as `pdf417` reports it and changes nothing of the
+symbol itself: every module keeps its place, and the quiet zone the coder
+put around it stays the background.  The decorator only paints — it answers
+with the picture, and the writer of PNG puts it into a file, as it does for
+every other code of this library.
+
+The decoration is deliberately plain.  A PDF417 symbol is a stack of rows of
+bars, and the reader measures the runs of dark and light along a row, so the
+modules are left exactly as the coder made them: a dark module is a solid
+square of the foreground, the background is everything else, and the whole
+symbol is scaled by one factor.  There are no shapes, no gaps and no eyes to
+draw here, unlike the QR decorator.
+
+```erlang
+%% the symbol of a text, scaled and colored
+1> [Symbol] = pdf417:encode(<<"Hello, world!">>).
+2> {W, H, Samples} = pdf417_decor:paint(Symbol, #{scale => 6,
+                                                  foreground => {16, 76, 128},
+                                                  background => {247, 243, 235}}).
+3> png:save_rgb("pdf417.png", W, H, Samples).
+ok
+```
+
+| setting      | values                | default         |
+|--------------|-----------------------|-----------------|
+| `scale`      | pixels per module     | 8               |
+| `background` | `{R, G, B}`           | `{255,255,255}` |
+| `foreground` | `{R, G, B}`           | `{0, 0, 0}`     |
+
+| the default colors | the colors named above |
+|--------------------|------------------------|
+| ![default](docs/pdf417_decor_default.png) | ![colors](docs/pdf417_decor_colors.png) |
 
 ## The ECI numbers
 
