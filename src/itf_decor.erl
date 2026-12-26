@@ -1,0 +1,176 @@
+-module(itf_decor).
+
+%% The painting engine of the interleaved 2 of 5 decorators.  Those coders
+%% answer with a single row of modules — the symbology has no guard columns
+%% reaching below the body — and the engine paints that row larger, in the
+%% colors a caller asks for, with the human readable digits written under it.
+%%
+%% The digits are the OCR-B digits the EAN decorators use, spread across the
+%% width the bars occupy, one size for all of them.  The standard leaves the
+%% human readable interpretation of this symbology to the application, so the
+%% engine only asks whether it is wanted at all.
+%%
+%% A symbol whose map carries `bearer_zone' gets the bearer bars of an ITF-14
+%% carton: the two vertical bars are already in the row the coder answered
+%% with, and the engine adds the horizontal band above the body and the one
+%% below it, the digits standing inside the frame.
+%%
+%% The settings are:
+%% the scale             - pixels per module
+%% the bar_height        - the body of the bars, in modules
+%% the background        - the color of a light module
+%% the foreground        - the color of a dark module and of the text
+%% the hri               - whether to write the encoded digits under the bars
+
+-export([paint/2]).
+
+-type color() :: {0..255, 0..255, 0..255}.
+
+
+-spec paint({pos_integer(), pos_integer(), bitstring(), map()}, map()) ->
+        {pos_integer(), pos_integer(), binary()} | no_return().
+paint({Width, 1, Bitmap, Info}, Options) ->
+    O = parse_options(Options),
+    Scale = maps:get(scale, O),
+    BarHeight = maps:get(bar_height, O) * Scale,
+    Foreground = maps:get(foreground, O),
+    Background = maps:get(background, O),
+    ImageWidth = Width * Scale,
+    Bearer = maps:get(bearer_zone, Info, 0) * Scale,
+    Text = maps:get(text, Info, undefined),
+    TextRows = text_rows(Text, Bitmap, Scale, O, ImageWidth),
+    TextHeight = length(TextRows),
+    Gap = case TextRows of
+              [] -> 0;
+              _ -> Scale
+          end,
+    Rows = lists:append(
+             [[solid_row(ImageWidth, Foreground) || _ <- lists:seq(1, Bearer)],
+              [bar_row(Bitmap, Scale, Foreground, Background)
+               || _ <- lists:seq(1, BarHeight)],
+              [solid_row(ImageWidth, Background) || _ <- lists:seq(1, Gap)],
+              TextRows,
+              [solid_row(ImageWidth, Foreground) || _ <- lists:seq(1, Bearer)]]),
+    {ImageWidth, Bearer + BarHeight + Gap + TextHeight + Bearer,
+     iolist_to_binary(Rows)};
+paint({_, Height, _, _}, _Options) when Height =/= 1 ->
+    error({invalid_symbol, Height}).
+
+%%% ===================================================================
+%%% The settings
+%%% ===================================================================
+
+-spec options() -> map().
+options() ->
+    #{scale => 4,
+      bar_height => 30,
+      background => {255, 255, 255},
+      foreground => {0, 0, 0},
+      hri => false}.
+
+-spec parse_options(map()) -> map().
+parse_options(Options) ->
+    maps:fold(fun check_option/3, options(), Options).
+
+-spec check_option(atom(), term(), map()) -> map().
+check_option(scale, Value, Acc) when is_integer(Value), Value >= 1, Value =< 64 ->
+    Acc#{scale => Value};
+check_option(bar_height, Value, Acc) when is_integer(Value), Value >= 1 ->
+    Acc#{bar_height => Value};
+check_option(hri, Value, Acc) when is_boolean(Value) ->
+    Acc#{hri => Value};
+check_option(background, Value, Acc) ->
+    check_color(background, Value, Acc);
+check_option(foreground, Value, Acc) ->
+    check_color(foreground, Value, Acc);
+check_option(Name, Value, _Acc) ->
+    error({invalid_option, Name, Value}).
+
+-spec check_color(atom(), term(), map()) -> map().
+check_color(Name, Value, Acc) when is_tuple(Value), tuple_size(Value) == 3 ->
+    case [C || C <- tuple_to_list(Value), not is_integer(C) orelse C < 0 orelse C > 255] of
+        [] -> Acc#{Name => Value};
+        _ -> error({invalid_option, Name, Value})
+    end;
+check_color(Name, Value, _Acc) ->
+    error({invalid_option, Name, Value}).
+
+%%% ===================================================================
+%%% The painting
+%%% ===================================================================
+
+%% One row of the body: every module becomes a block of `Scale' pixels.
+-spec bar_row(bitstring(), pos_integer(), color(), color()) -> iolist().
+bar_row(Row, Scale, Foreground, Background) ->
+    [lists:duplicate(Scale, color_bytes(module_color(Bit, Foreground, Background)))
+     || <<Bit:1>> <= Row].
+
+-spec module_color(0 | 1, color(), color()) -> color().
+module_color(1, Foreground, _Background) -> Foreground;
+module_color(0, _Foreground, Background) -> Background.
+
+-spec solid_row(pos_integer(), color()) -> iolist().
+solid_row(ImageWidth, Color) ->
+    [color_bytes(Color) || _ <- lists:seq(1, ImageWidth)].
+
+-spec color_bytes(color()) -> binary().
+color_bytes({R, G, B}) ->
+    <<R, G, B>>.
+
+%%% ===================================================================
+%%% The text under the bars
+%%% ===================================================================
+
+%% The rows of the human readable text: the digits of the symbol spread
+%% across the width its bars occupy, in the largest size that fits it.
+-spec text_rows(binary() | undefined, bitstring(), pos_integer(), map(),
+                pos_integer()) -> [iolist()].
+text_rows(undefined, _Bitmap, _Scale, _O, _ImageWidth) ->
+    [];
+text_rows(Text, Bitmap, Scale, O, ImageWidth) ->
+    case maps:get(hri, O) of
+        false ->
+            [];
+        true ->
+            Digits = [D || D <- binary_to_list(Text), D >= $0, D =< $9],
+            Span = bars_span(Bitmap, Scale),
+            {W, H} = ocrb_text:fit_size([{bars, Digits}], #{bars => Span}),
+            Placements = spread(Digits, Span, W),
+            Glyphs = ocrb_text:glyphs(Placements, W, H),
+            [blend_row(ocrb_text:row(R, Placements, W, Glyphs, ImageWidth),
+                       maps:get(foreground, O), maps:get(background, O))
+             || R <- lists:seq(0, H - 1)]
+    end.
+
+%% The width the bars occupy, in pixels: from the first dark module of the row
+%% to the last one, the quiet zone left out.
+-spec bars_span(bitstring(), pos_integer()) -> {non_neg_integer(), non_neg_integer()}.
+bars_span(Bitmap, Scale) ->
+    Dark = [M || {M, 1} <- lists:zip(lists:seq(0, bit_size(Bitmap) - 1),
+                                     [B || <<B:1>> <= Bitmap])],
+    {hd(Dark) * Scale, (lists:last(Dark) + 1) * Scale}.
+
+%% The digits spread edge to edge across the span, the space between them
+%% shared out.
+-spec spread([char()], {non_neg_integer(), non_neg_integer()}, pos_integer()) ->
+        [{non_neg_integer(), char()}].
+spread([D], {X0, X1}, W) ->
+    [{X0 + max(0, X1 - X0 - W) div 2, D}];
+spread(Digits, {X0, X1}, W) ->
+    N = length(Digits),
+    Slack = max(0, (X1 - X0) - N * W),
+    [{X0 + (Slack * I) div (N - 1) + I * W, D}
+     || {I, D} <- lists:zip(lists:seq(0, N - 1), Digits)].
+
+%% One row of the text: the ink of the digits blended over the background.
+-spec blend_row([0 .. 255], color(), color()) -> iolist().
+blend_row(Coverage, Foreground, Background) ->
+    [color_bytes(blend(Foreground, Background, C)) || C <- Coverage].
+
+-spec blend(color(), color(), 0 .. 255) -> color().
+blend({FR, FG, FB}, {BR, BG, BB}, C) ->
+    {mix(FR, BR, C), mix(FG, BG, C), mix(FB, BB, C)}.
+
+-spec mix(0 .. 255, 0 .. 255, 0 .. 255) -> 0 .. 255.
+mix(F, B, C) ->
+    B + (F - B) * C div 255.

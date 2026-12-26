@@ -404,95 +404,6 @@ color_bytes({R, G, B}) ->
     <<R, G, B>>.
 
 %%% ===================================================================
-%%% The OCR-B digits
-%%% ===================================================================
-
-%% The digits under the bars are drawn in OCR-B, the monospace face the
-%% standard asks for.  The masters live in `ocrb_font'; here they are shrunk
-%% to the size the symbol needs and blended into the picture.
-
-%% The target size of the digits: the largest width at which every group of
-%% digits still fits its segment, the height following the OCR-B proportions
-%% of the master cell.  A single size serves every digit of the symbol: the
-%% segment that has the least room for its digits — the halves between the
-%% guards, narrowed by the bars the standard extends down, or the quiet zone
-%% carrying a single outside digit — sets the size for all of them, and the
-%% groups with more room are spread across it.  The standard allows any
-%% reasonable character size (GS1 5.2.5), so the digits shrink with the space
-%% they are given instead of running over a bar.
--spec fit_size([{left_out | left | right | right_out, [char()]}], map()) ->
-        {pos_integer(), pos_integer()}.
-fit_size(Groups, Spans) ->
-    W = lists:min([begin
-                       {X0, X1} = maps:get(Name, Spans),
-                       N = length(Digits),
-                       (X1 - X0) div N
-                   end || {Name, Digits} <- Groups, Digits =/= []]),
-    case W >= 1 of
-        true ->
-            {W, max(1, round(W * ocrb_font:cell_h() / ocrb_font:cell_w()))};
-        false ->
-            error({hri_too_small, Spans})
-    end.
-
-%% The downscaled masters of the digits that appear in the text: a map from
-%% the digit to its W x H coverage binary, row major.
--spec downscale_digits([{non_neg_integer(), char()}], pos_integer(),
-                       pos_integer()) -> #{char() => binary()}.
-downscale_digits(Placements, W, H) ->
-    Masters = ocrb_font:masters(),
-    CW = ocrb_font:cell_w(),
-    CH = ocrb_font:cell_h(),
-    lists:foldl(fun({_, D}, Acc) ->
-                    case maps:is_key(D, Acc) of
-                        true ->
-                            Acc;
-                        false ->
-                            Master = binary:part(Masters, (D - $0) * CW * CH,
-                                                 CW * CH),
-                            maps:put(D, downscale(Master, CW, CH, W, H), Acc)
-                    end
-                end, maps:new(), Placements).
-
-%% Shrink a CW x CH coverage master to W x H by area averaging: every target
-%% pixel takes the coverage-weighted average of the master over the source
-%% rectangle it maps to, so the digits stay smooth at any size.
--spec downscale(binary(), pos_integer(), pos_integer(), pos_integer(),
-                pos_integer()) -> binary().
-downscale(Master, CW, CH, W, H) ->
-    list_to_binary([pixel_coverage(Master, CW, CH, W, H, TX, TY)
-                    || TY <- lists:seq(0, H - 1),
-                       TX <- lists:seq(0, W - 1)]).
-
-%% The coverage of one target pixel of a downscaled glyph.  The pixel maps to
-%% the source rectangle [TX*CW/W, (TX+1)*CW/W) x [TY*CH/H, (TY+1)*CH/H); the
-%% coverage is the area-weighted average of the master over that rectangle, so
-%% a pixel that the ink only partly covers comes out partly dark.
--spec pixel_coverage(binary(), pos_integer(), pos_integer(), pos_integer(),
-                     pos_integer(), non_neg_integer(), non_neg_integer()) ->
-        0 .. 255.
-pixel_coverage(Master, CW, CH, W, H, TX, TY) ->
-    SX0 = TX * CW / W,
-    SX1 = (TX + 1) * CW / W,
-    SY0 = TY * CH / H,
-    SY1 = (TY + 1) * CH / H,
-    MX0 = (TX * CW) div W,
-    MX1 = min(CW - 1, ((TX + 1) * CW - 1) div W),
-    MY0 = (TY * CH) div H,
-    MY1 = min(CH - 1, ((TY + 1) * CH - 1) div H),
-    {Sum, Weight} =
-        lists:foldl(fun(MY, {SS, WW}) ->
-                        OY = min(SY1, MY + 1) - max(SY0, MY),
-                        lists:foldl(fun(MX, {SS2, WW2}) ->
-                                            OX = min(SX1, MX + 1) - max(SX0, MX),
-                                            Wt = OX * OY,
-                                            V = binary:at(Master, MY * CW + MX),
-                                            {SS2 + Wt * V, WW2 + Wt}
-                                    end, {SS, WW}, lists:seq(MX0, MX1))
-                    end, {0.0, 0.0}, lists:seq(MY0, MY1)),
-    round(Sum / Weight).
-
-%%% ===================================================================
 %%% The text under the bars
 %%% ===================================================================
 
@@ -511,10 +422,10 @@ hri_rows(Text, Runs, Scale, Split, O, ImageWidth) ->
             Digits = [D || D <- binary_to_list(Text), D >= $0, D =< $9],
             Groups = split_digits(Digits, Split, Text),
             Spans = spans(Runs, Split, Scale, ImageWidth),
-            {W, H} = fit_size(Groups, Spans),
+            {W, H} = ocrb_text:fit_size(Groups, Spans),
             Placements = place(Groups, Spans, Split, W),
-            Glyphs = downscale_digits(Placements, W, H),
-            [text_row(R, Placements, W, Glyphs, ImageWidth)
+            Glyphs = ocrb_text:glyphs(Placements, W, H),
+            [ocrb_text:row(R, Placements, W, Glyphs, ImageWidth)
              || R <- lists:seq(0, H - 1)]
     end.
 
@@ -607,25 +518,6 @@ spread(_Name, _Count, Digits, {X0, X1}, W) ->
     [{X0 + (Slack * I) div (N - 1) + I * W, D}
      || {I, D} <- lists:zip(lists:seq(0, N - 1), Digits)].
 
-%% One row of the text: the coverage of each pixel of the picture.
--spec text_row(non_neg_integer(), [{non_neg_integer(), char()}], pos_integer(),
-               #{char() => binary()}, pos_integer()) -> [0 .. 255].
-text_row(R, Placements, W, Glyphs, ImageWidth) ->
-    [coverage_at(X, Placements, W, R, Glyphs)
-     || X <- lists:seq(0, ImageWidth - 1)].
-
-%% The coverage of the text at one pixel of the picture: the glyph that
-%% covers it, or 0 where no digit reaches.
--spec coverage_at(non_neg_integer(), [{non_neg_integer(), char()}],
-                  pos_integer(), non_neg_integer(), #{char() => binary()}) ->
-        0 .. 255.
-coverage_at(X, Placements, W, R, Glyphs) ->
-    case [{X0, D} || {X0, D} <- Placements, X >= X0, X < X0 + W] of
-        [{X0, D} | _] ->
-            binary:at(maps:get(D, Glyphs), R * W + (X - X0));
-        [] ->
-            0
-    end.
 %%% ===================================================================
 %%% The text above the bars
 %%% ===================================================================
@@ -645,22 +537,19 @@ above_rows(Text, Layout, Scale, O, ImageWidth) ->
             Digits = [D || D <- binary_to_list(Text), D >= $0, D =< $9],
             Groups = digit_groups(Digits, Layout, Text),
             Spans = above_spans(Layout, Scale),
-            {W, H} = fit_size(Groups, Spans),
+            {W, H} = ocrb_text:fit_size(Groups, Spans),
             Placements = place(Groups, Spans, #{}, W),
-            Glyphs = downscale_digits(Placements, W, H),
-            [above_text_row(R, Placements, W, Glyphs, ImageWidth,
+            Glyphs = ocrb_text:glyphs(Placements, W, H),
+            [above_text_row(ocrb_text:row(R, Placements, W, Glyphs, ImageWidth),
                             maps:get(foreground, O), maps:get(background, O))
              || R <- lists:seq(0, H - 1)]
     end.
 
 %% One row of the text above the bars: the ink of the digits blended over the
 %% background, the bars not reaching this far.
--spec above_text_row(non_neg_integer(), [{non_neg_integer(), char()}],
-                     pos_integer(), #{char() => binary()}, pos_integer(),
-                     color(), color()) -> iolist().
-above_text_row(R, Placements, W, Glyphs, ImageWidth, Foreground, Background) ->
-    [pixel_color(0, coverage_at(X, Placements, W, R, Glyphs), Foreground, Background)
-     || X <- lists:seq(0, ImageWidth - 1)].
+-spec above_text_row([0 .. 255], color(), color()) -> iolist().
+above_text_row(Coverage, Foreground, Background) ->
+    [pixel_color(0, C, Foreground, Background) || C <- Coverage].
 
 %% The digits cut into groups of one, each named by the position it stands
 %% over.  A text that does not carry the digits the symbology names is refused.

@@ -812,6 +812,44 @@ ok
 |-----------|-----------|
 | ![ean_8](docs/ean_8_decor_default.png) | ![upc_a](docs/upc_a_decor_default.png) |
 
+## The decoration of an interleaved 2 of 5 code
+
+The three interleaved 2 of 5 coders — `interl_2_of_5`, `interl_2_of_5_crc`
+and `itf_14` — answer with a single row of modules and a map: the symbology
+has no guard columns reaching below its body, so one row says everything,
+and the map carries the digits the bars spell, the check digit of the `crc`
+coder included.  `itf_14` adds the thickness of its bearer bars to the map;
+the two vertical bars are already modules of the row.
+
+Each coder has its decorator, and all three hand the work to one engine,
+`itf_decor`: it scales the row, writes the digits under the bars in the same
+OCR-B face as the EAN decorators, and for a symbol that asks for it closes
+the bearer frame — a band above the body and a band below it, the digits
+standing inside the frame.  The digits are spread edge to edge across the
+width the bars occupy, the quiet zone left clean, and one size serves all of
+them.  The human readable text of this symbology is left to the application,
+so it comes only when `hri` is asked for.
+
+```erlang
+1> Symbol = itf_14:encode(<<"00000000000000">>).
+{165,1,<<1,1,1,1,1,0,...>>,#{text => <<"00000000000000">>, bearer_zone => 5}}
+2> {W, H, Samples} = itf_14_decor:paint(Symbol, #{scale => 4, hri => true}).
+3> png:save_rgb("itf14.png", W, H, Samples).
+ok
+```
+
+| setting      | values                              | default         |
+|--------------|-------------------------------------|-----------------|
+| `scale`      | pixels per module                   | 4               |
+| `bar_height` | the body of the bars, in modules    | 30              |
+| `background` | `{R, G, B}`                         | `{255,255,255}` |
+| `foreground` | `{R, G, B}`                         | `{0, 0, 0}`     |
+| `hri`        | the digits under the bars           | false           |
+
+| the interleaved 2 of 5 | the ITF-14 with its bearer bars |
+|------------------------|---------------------------------|
+| ![interl](docs/interl_2_of_5_decor_default.png) | ![itf_14](docs/itf_14_decor_default.png) |
+
 ## The ECI numbers
 
 | ECI  | the bytes mean               | note                                        |

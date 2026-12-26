@@ -21,12 +21,14 @@
 -define(START_SCHEMA, [n,n,n,n]).
 -define(STOP_SCHEMA,  [w,n,n]).
 
--define(HEIGHT, 30).
+%% The quiet zone of the symbology, in modules, on each hand of the bars.
 -define(QUIET_ZONE_SIZE, 10).
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Width::pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring().
+%% The coder answers with one row of modules, the text it encoded with the
+%% check digit appended, and the height is left to `interl_2_of_5_crc_decor'.
+-spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
+  Text :: binary(), Width :: pos_integer(),
+  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     length(Chars) >= 1 orelse error(incorrect_text),
@@ -36,8 +38,7 @@ encode(Text) ->
                end,
     Bitstring = loop(PadChars, [], gen_code(?START_SCHEMA)),
     Width = bit_size(Bitstring),
-    Height = ?HEIGHT,
-    {Width, Height, list_to_bitstring(lists:duplicate(Height, Bitstring))}.
+    {Width, 1, Bitstring, #{text => text_with_check(Chars)}}.
 
 loop([Ch1, Ch2 | Rest], Values, BinAcc) ->
     Value1 = value(Ch1, ?CHARSET),
@@ -70,6 +71,19 @@ gen(0, n) -> <<0:1>>;
 gen(0, w) -> <<2#000:3>>;
 gen(1, n) -> <<1:1>>;
 gen(1, w) -> <<2#111:3>>.
+
+
+%% The digits the bars carry, repeated for the human readable text: the text
+%% padded as the bars are, closed by the check digit drawn from them.  The
+%% check is drawn from the digits in the order the pairs of the symbology
+%% hand them over, the last pair first, which is what `loop/3' collects.
+-spec text_with_check(list(char())) -> binary().
+text_with_check(Chars) ->
+    Padded = if length(Chars) rem 2 == 1 -> Chars;
+                true -> [$0 | Chars]
+             end,
+    Check = calc_check_sum([value(C, ?CHARSET) || C <- lists:reverse(Padded)]),
+    <<(list_to_binary(Padded))/bits, (integer_to_binary(Check))/bits>>.
 
 
 -spec calc_check_sum(Values :: list(non_neg_integer())) -> CheckSum :: non_neg_integer().

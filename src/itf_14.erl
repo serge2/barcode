@@ -21,13 +21,19 @@
 -define(START_SCHEMA, [n,n,n,n]).
 -define(STOP_SCHEMA,  [w,n,n]).
 
--define(HEIGHT, 30).
 -define(QUIET_ZONE_SIZE, 10).
+
+%% The thickness of the bearer bars, in modules: the two vertical bars at the
+%% ends of the symbol, and the horizontal ones the decorator draws above and
+%% below the body.
 -define(BEARER_ZONE_SIZE, 5).
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Width::pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring().
+%% The coder answers with one row of modules — the bearer bars at the ends
+%% included — and the text it encoded; the height, the bearer band and the
+%% colors are the business of `itf_14_decor'.
+-spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
+  Text :: binary(), Width :: pos_integer(),
+  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     length(Chars) == 14 orelse error(incorrect_text),
@@ -35,11 +41,8 @@ encode(Text) ->
     Bitstring = loop(Chars, [], gen_code(?START_SCHEMA)),
     BitstringWithBearerZone = <<-1:?BEARER_ZONE_SIZE, Bitstring/bits, -1:?BEARER_ZONE_SIZE>>,
     Width = bit_size(BitstringWithBearerZone),
-    BearerZone = list_to_bitstring(lists:duplicate(?BEARER_ZONE_SIZE, <<-1:Width>>)),
-    CentralZone = list_to_bitstring(lists:duplicate(?HEIGHT, BitstringWithBearerZone)),
-    Bitmap = <<BearerZone/bits, CentralZone/bits, BearerZone/bits>>,
-    Height = ?HEIGHT + ?BEARER_ZONE_SIZE * 2,
-    {Width, Height, Bitmap}.
+    {Width, 1, BitstringWithBearerZone,
+     #{text => Text, bearer_zone => ?BEARER_ZONE_SIZE}}.
 
 loop([Ch1, Ch2 | Rest], Values, BinAcc) ->
     Value1 = value(Ch1, ?CHARSET),

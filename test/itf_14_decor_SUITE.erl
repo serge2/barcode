@@ -1,0 +1,106 @@
+-module(itf_14_decor_SUITE).
+
+%% The painting of an ITF-14 carton symbol: the bearer frame the decorator
+%% closes around the body, and the digits of the text standing inside it.
+
+-include_lib("stdlib/include/assert.hrl").
+
+-export([all/0, suite/0,
+         init_per_suite/1, end_per_suite/1,
+         init_per_testcase/2, end_per_testcase/2]).
+
+-export([the_bearer_frame/1,
+         the_text_stands_inside_the_frame/1,
+         no_frame_without_a_bearer_zone/1]).
+
+-spec all() -> [atom()].
+all() -> [the_bearer_frame,
+          the_text_stands_inside_the_frame,
+          no_frame_without_a_bearer_zone].
+
+-spec suite() -> [[]].
+suite() -> [].
+
+-spec init_per_suite([tuple()]) -> [tuple()].
+init_per_suite(Config) -> Config.
+
+-spec end_per_suite([tuple()]) -> term().
+end_per_suite(_Config) -> ok.
+
+-spec init_per_testcase(atom(), [tuple()]) -> [tuple()].
+init_per_testcase(_Case, Config) -> Config.
+
+-spec end_per_testcase(atom(), [tuple()]) -> term().
+end_per_testcase(_Case, _Config) -> ok.
+
+%%%===================================================================
+%%% Test cases
+%%%===================================================================
+
+%% Five modules of bearer at the top and the same at the bottom, and the body
+%% of the symbol between them.  The vertical bearer bars are already in the
+%% row the coder answered with, so the frame is closed at its four corners.
+the_bearer_frame(_Config) ->
+    Scale = 4,
+    Bearer = 5 * Scale,
+    {ImageWidth, ImageHeight, Samples} = paint(#{scale => Scale, bar_height => 20}),
+    ?assertEqual(165 * Scale, ImageWidth),
+    ?assert(ImageHeight >= 2 * Bearer + 20 * Scale),
+    ?assertEqual(solid_row(ImageWidth, <<0, 0, 0>>),
+                 row(Samples, ImageWidth, 0)),
+    ?assertEqual(solid_row(ImageWidth, <<0, 0, 0>>),
+                 row(Samples, ImageWidth, Bearer - 1)),
+    %% the first row of the body carries the vertical bearer bars again
+    ?assertEqual(<<0, 0, 0>>, binary:part(Samples, Bearer * ImageWidth * 3, 3)),
+    ?assertEqual(solid_row(ImageWidth, <<0, 0, 0>>),
+                 row(Samples, ImageWidth, ImageHeight - 1)),
+    %% the corners of the frame are dark, as the vertical bars of the row say
+    ?assertEqual(<<0, 0, 0>>, binary:part(Samples, 0, 3)),
+    ?assertEqual(<<0, 0, 0>>,
+                 binary:part(Samples, (ImageWidth - 1) * 3, 3)).
+
+%% The digits are written under the body and above the lower bearer band.
+the_text_stands_inside_the_frame(_Config) ->
+    Scale = 4,
+    Bearer = 5 * Scale,
+    {ImageWidth, PlainHeight, _} = paint(#{scale => Scale, bar_height => 20}),
+    {_, TextHeight, Samples} = paint(#{scale => Scale, bar_height => 20,
+                                       hri => true}),
+    ?assert(TextHeight > PlainHeight + Scale),
+    Body = PlainHeight - 2 * Bearer,
+    %% the band one module below the body is light, the digits come after it
+    ?assertEqual(solid_row(ImageWidth, <<255, 255, 255>>),
+                 row(Samples, ImageWidth, Bearer + Body)),
+    Ink = [X || X <- lists:seq(0, ImageWidth - 1),
+               Y <- lists:seq(Bearer + Body + 2 * Scale, TextHeight - Bearer - 1),
+               binary:at(Samples, (Y * ImageWidth + X) * 3) < 128],
+    ?assert(Ink =/= []),
+    %% and the lower band is still the solid bearer bar it was
+    ?assertEqual(solid_row(ImageWidth, <<0, 0, 0>>),
+                 row(Samples, ImageWidth, TextHeight - 1)).
+
+%% A symbol whose map says nothing about a bearer zone gets no frame: the
+%% decorator paints the body and nothing else.
+no_frame_without_a_bearer_zone(_Config) ->
+    Scale = 4,
+    Symbol = {10, 1, <<2#1010101010:10>>, #{text => <<"12">>}},
+    {ImageWidth, ImageHeight, _} = itf_14_decor:paint(Symbol, #{scale => Scale,
+                                                                bar_height => 20}),
+    ?assertEqual(10 * Scale, ImageWidth),
+    ?assertEqual(20 * Scale, ImageHeight).
+
+%%%===================================================================
+%%% The helpers
+%%%===================================================================
+
+-spec paint(map()) -> {pos_integer(), pos_integer(), binary()}.
+paint(Options) ->
+    itf_14_decor:paint(itf_14:encode(<<"00000000000000">>), Options).
+
+-spec row(binary(), pos_integer(), non_neg_integer()) -> binary().
+row(Samples, RowSize, Y) ->
+    binary:part(Samples, Y * RowSize * 3, RowSize * 3).
+
+-spec solid_row(pos_integer(), binary()) -> binary().
+solid_row(ImageWidth, Color) ->
+    binary:copy(Color, ImageWidth).

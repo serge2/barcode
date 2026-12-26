@@ -15,7 +15,6 @@
 -include_lib("common_test/include/ct.hrl").
 -include_lib("stdlib/include/assert.hrl").
 
--define(HEIGHT, 30).
 -define(QUIET_ZONE, 10).
 
 -spec suite() -> [tuple()].
@@ -86,22 +85,22 @@ test_incorrect_text(_Config) ->
 %%% Helpers
 %%%===================================================================
 
-%% Quiet zone of these coders is 10 modules of zeros on both sides of the
-%% bars, and the bitmap is ?HEIGHT copies of a single row.
-assert_pattern({Width, Height, Bitmap}, Pattern) ->
+%% The coder answers with a single row of modules: the bars, the quiet zone of
+%% ten modules on each hand of them, and the text the bars carry.
+assert_pattern({Width, Height, Bitmap, Info}, Pattern) ->
     N = bit_size(Pattern),
     ?assertEqual(N + 20, Width),
-    ?assertEqual(?HEIGHT, Height),
-    ?assertEqual(Height * Width, bit_size(Bitmap)),
+    ?assertEqual(1, Height),
+    ?assertEqual(Width, bit_size(Bitmap)),
     Expected = lists:duplicate(?QUIET_ZONE, 0) ++ bits(Pattern)
                ++ lists:duplicate(?QUIET_ZONE, 0),
-    ?assertEqual(lists:duplicate(Height, Expected),
-                 [row_bits(Row, Width) || <<Row:Width>> <= Bitmap]).
+    ?assertEqual(Expected, row_bits(Bitmap, Width)),
+    ?assert(is_binary(maps:get(text, Info))).
 
 %% List of the 0/1 values of a bitstring.
 bits(Binary) ->
     [Bit || <<Bit:1>> <= Binary].
 
-%% List of the Width most significant bits of an integer.
-row_bits(Row, Width) ->
-    [ (Row bsr (Width - 1 - I)) band 1 || I <- lists:seq(0, Width - 1)].
+%% List of the bits of a bitstring.
+row_bits(Binary, _Width) ->
+    [Bit || <<Bit:1>> <= Binary].
