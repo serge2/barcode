@@ -724,6 +724,73 @@ ok
 |--------------------|------------------------|
 | ![default](docs/pdf417_decor_default.png) | ![colors](docs/pdf417_decor_colors.png) |
 
+## The decoration of an EAN code
+
+The EAN and UPC coders answer with a two-row bitmap: the first row is the
+body of the symbol, the second marks the guard columns, which the standard
+draws longer than the data bars.  The fourth element carries the encoded
+digits, the check digit included, so that a decorator can write them under
+the bars.
+
+Each symbology has its own decorator, because the standard places the
+digits of the human readable text differently in each of them:
+
+- `ean_13_decor` — the first digit sits outside the symbol, to the left of
+  the start guard; the six digits of the left half sit between the start
+  and the center guards, the six of the right half — the check digit
+  included — between the center and the stop guards.
+- `ean_8_decor` — all eight digits sit under the bars, four in each half.
+- `upc_a_decor` — the first digit sits outside on the left and the check
+  digit outside on the right; the five digits of each half sit under it.
+
+The decorators paint the symbol again, larger and in the colors a caller
+asks for, with the guards reaching below the body and the digits written
+under the body, inside the band the guards reach into, each group in its
+segment and never over a guard column.  They change nothing of the
+symbology: every module keeps its place.
+
+The digits are drawn in OCR-B, the monospace face the standard asks for
+the human readable text.  Erlang has no way to rasterise a .ttf or .otf, so
+the ten digits were rendered once, offline, from the OCR-B font into
+grayscale cells and kept as a PNG image, which the library reads back when
+it loads; at paint time each cell is shrunk to the size the symbol needs by
+area averaging and the foreground is blended over the background by the ink
+coverage, so the digits come out smooth at any scale.  The font is by Raisty, licensed under the SIL Open
+Font License 1.1; see LICENSE-OCR-B in the repository root.
+
+The size of the digits is the decorator's own business.  It picks the
+largest size at which every group of digits still fits its segment, keeping
+a margin to the guards, so the text grows with `scale` on its own and there
+is no option to set it.
+
+```erlang
+1> Symbol = ean_13:encode(<<"400638133393">>).
+{115,2,<<0,0,...>>,#{text => <<"4006381333931">>}}
+2> {W, H, Samples} = ean_13_decor:paint(Symbol, #{scale => 6,
+                                                  foreground => {16, 76, 128},
+                                                  background => {247, 243, 235}}).
+3> png:save_rgb("ean.png", W, H, Samples).
+ok
+```
+
+| setting           | values                              | default         |
+|-------------------|-------------------------------------|-----------------|
+| `scale`           | pixels per module                   | 4               |
+| `bar_height`      | the body of the bars, in modules    | 60              |
+| `guard_extension` | the guards below the body           | 5               |
+| `background`      | `{R, G, B}`                         | `{255,255,255}` |
+| `foreground`      | `{R, G, B}`                         | `{0, 0, 0}`     |
+| `hri`             | the digits under the bars           | true            |
+| `gap`             | pixels between the body and the text | 4              |
+
+| the EAN-13, default colors | the EAN-13, colors named above |
+|----------------------------|--------------------------------|
+| ![default](docs/ean_decor_default.png) | ![colors](docs/ean_decor_colors.png) |
+
+| the EAN-8 | the UPC-A |
+|-----------|-----------|
+| ![ean_8](docs/ean_8_decor_default.png) | ![upc_a](docs/upc_a_decor_default.png) |
+
 ## The ECI numbers
 
 | ECI  | the bytes mean               | note                                        |
