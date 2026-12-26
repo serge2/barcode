@@ -1,12 +1,19 @@
 -module(ean_decor).
 
 %% The painting engine of the EAN and UPC decorators.  The three decorators
-%% (`ean_13_decor', `ean_8_decor' and `upc_a_decor') know where the digits of
-%% their symbology sit in the human readable text and hand that knowledge here
-%% as a split; the engine does the rest.  It takes the two-row picture the
-%% coder answers with — the first row the body of the symbol, the second the
-%% guard columns — and paints it again, larger and in the colors a caller
-%% asks for.  The symbology is not touched: every module keeps its place.
+%% of the main symbols (`ean_13_decor', `ean_8_decor' and `upc_a_decor') know
+%% where the digits of their symbology sit in the human readable text and hand
+%% that knowledge here as a split; the engine does the rest.  It takes the
+%% two-row picture the coder answers with — the first row the body of the
+%% symbol, the second the guard columns — and paints it again, larger and in
+%% the colors a caller asks for.  The symbology is not touched: every module
+%% keeps its place.
+%%
+%% The two decorators of the add-on symbols (`ean_2_decor' and `ean_5_decor')
+%% come to the same engine by the other door, `paint_above/3': an add-on
+%% answers with one row of modules, nothing reaching below its body, and the
+%% standard writes its digits above the bars, one over each symbol character
+%% (GS1 5.2.5).
 %%
 %% The bars are drawn with the proportions the standard asks for: the data
 %% bars stop at the body, the guards, marked in the second row of the bitmap,
@@ -58,7 +65,7 @@
 %% as close to the bars as the standard likes it, and a caller cannot ask for a
 %% distance that would break the rule.
 
--export([paint/3]).
+-export([paint/3, paint_above/3]).
 -export_type([symbol/0]).
 
 -type color() :: {0..255, 0..255, 0..255}.
@@ -88,6 +95,17 @@
 -type runs() :: {[non_neg_integer()], [non_neg_integer()], [non_neg_integer()],
                  [[non_neg_integer()]], [[non_neg_integer()]]}.
 
+%% The digits of an add-on symbol, in modules: where the first of them begins
+%% and how far the next one stands from it, and how many the symbology carries.
+%% The name a group of digits carries: one of the four segments of the text
+%% under the bars, or, in an add-on symbol, the position of the character the
+%% digit stands over.
+-type segment() :: left_out | left | right | right_out | non_neg_integer().
+
+-type above() :: #{first => non_neg_integer(),
+                   step => pos_integer(),
+                   digits => pos_integer()}.
+
 
 -spec paint(symbol(), map(), split()) -> {pos_integer(), pos_integer(), binary()}.
 paint({Width, 2, Bitmap, Info}, Options, Split) ->
@@ -109,6 +127,38 @@ paint_symbol(Width, Bitmap, Text, O, Split) ->
     ImageHeight = BarHeight + max(GuardHeight, Gap + length(TextRows)),
     Rows = [row(Y, Body, Guards, Scale, BarHeight, GuardHeight,
                 Foreground, Background, TextRows, Gap, ImageWidth)
+            || Y <- lists:seq(0, ImageHeight - 1)],
+    {ImageWidth, ImageHeight, iolist_to_binary(Rows)}.
+
+%% An add-on symbol is painted the other way round: the standard writes its
+%% digits above the bars, with their upper edges level with the upper edges of
+%% the bars of the main symbol (GS1 5.2.5).  The symbol carries one row of
+%% modules — nothing in an add-on reaches below its body — and its digits sit
+%% one over each symbol character, in the segment that character occupies.
+-spec paint_above(symbol(), map(), above()) ->
+        {pos_integer(), pos_integer(), binary()}.
+paint_above({Width, 1, Bitmap, Info}, Options, Layout) ->
+    paint_above_symbol(Width, Bitmap, maps:get(text, Info, undefined),
+                       parse_options(Options), Layout);
+paint_above({Width, 1, Bitmap}, Options, Layout) ->
+    paint_above_symbol(Width, Bitmap, undefined, parse_options(Options), Layout).
+
+paint_above_symbol(Width, Bitmap, Text, O, Layout) ->
+    Scale = maps:get(scale, O),
+    BarHeight = maps:get(bar_height, O) * Scale,
+    Foreground = maps:get(foreground, O),
+    Background = maps:get(background, O),
+    ImageWidth = Width * Scale,
+    TextRows = above_rows(Text, Layout, Scale, O, ImageWidth),
+    TextHeight = length(TextRows),
+    %% without the text there is no band to keep the digits off the bars
+    Gap = case TextRows of
+              [] -> 0;
+              _ -> text_gap(Scale)
+          end,
+    ImageHeight = TextHeight + Gap + BarHeight,
+    Rows = [above_row(Y, Bitmap, Scale, TextHeight, Gap, BarHeight,
+                       Foreground, Background, TextRows, ImageWidth)
             || Y <- lists:seq(0, ImageHeight - 1)],
     {ImageWidth, ImageHeight, iolist_to_binary(Rows)}.
 
@@ -253,6 +303,22 @@ row(Y, Body, Guards, Scale, BarHeight, GuardHeight, Foreground, Background,
 bar_row(Row, Scale, Foreground, Background) ->
     [lists:duplicate(Scale, module_color(Bit, Foreground, Background))
      || <<Bit:1>> <= Row].
+
+%% One row of an add-on picture: the text, then the band that keeps the digits
+%% off the bars, then the body.  The text is blended over the background by the
+%% coverage of the digits, as it is under the bars of the other symbologies.
+-spec above_row(non_neg_integer(), bitstring(), pos_integer(), non_neg_integer(),
+                pos_integer(), pos_integer(), color(), color(), [iolist()],
+                pos_integer()) -> iolist().
+above_row(Y, _Bitmap, _Scale, TextHeight, _Gap, _BarHeight, _Foreground,
+          _Background, TextRows, _ImageWidth) when Y < TextHeight ->
+    lists:nth(Y + 1, TextRows);
+above_row(Y, _Bitmap, _Scale, TextHeight, Gap, _BarHeight, _Foreground,
+          Background, _TextRows, ImageWidth) when Y < TextHeight + Gap ->
+    [color_bytes(Background) || _ <- lists:seq(1, ImageWidth)];
+above_row(_Y, Bitmap, Scale, _TextHeight, _Gap, _BarHeight, Foreground,
+          Background, _TextRows, _ImageWidth) ->
+    bar_row(Bitmap, Scale, Foreground, Background).
 
 %% One row below the body: the guards reaching down and, when the text
 %% reaches this far, the digits blended on top of them.  The guards are drawn
@@ -503,8 +569,7 @@ spans({Start, Center, Stop, Left, Right}, Split, Scale, ImageWidth) ->
 %% The digits of each group placed in its segment.  A group whose symbology
 %% names an offset to the guards is anchored at the edge of its segment next to
 %% the symbol; the others are laid out across their segment as a whole.
--spec place([{left_out | left | right | right_out, [char()]}], map(), split(),
-            pos_integer()) ->
+-spec place([{segment(), [char()]}], map(), split(), pos_integer()) ->
         [{non_neg_integer(), char()}].
 place(Groups, Spans, Split, W) ->
     lists:append([spread(Name, maps:get(Name, Split, 0), Digits,
@@ -520,7 +585,7 @@ place(Groups, Spans, Split, W) ->
 %% start guard and the left-hand side of the last one five module widths to the
 %% right of the stop guard (GS1 5.2.5), so those digits sit where that edge is,
 %% not where the middle of the quiet zone happens to be.
--spec spread(left_out | left | right | right_out, non_neg_integer(), [char()],
+-spec spread(segment(), non_neg_integer(), [char()],
              {non_neg_integer(), non_neg_integer()}, pos_integer()) ->
         [{non_neg_integer(), char()}].
 spread(left_out, _Count, [], _Span, _W) ->
@@ -561,3 +626,56 @@ coverage_at(X, Placements, W, R, Glyphs) ->
         [] ->
             0
     end.
+%%% ===================================================================
+%%% The text above the bars
+%%% ===================================================================
+
+%% The rows of the text of an add-on symbol, each an iolist of pixels: the
+%% digits of the text, one over every symbol character, in the segment that
+%% character occupies, and shrunk to the size that fits them all.
+-spec above_rows(binary() | undefined, above(), pos_integer(), map(),
+                 pos_integer()) -> [iolist()].
+above_rows(undefined, _Layout, _Scale, _O, _ImageWidth) ->
+    [];
+above_rows(Text, Layout, Scale, O, ImageWidth) ->
+    case maps:get(hri, O) of
+        false ->
+            [];
+        true ->
+            Digits = [D || D <- binary_to_list(Text), D >= $0, D =< $9],
+            Groups = digit_groups(Digits, Layout, Text),
+            Spans = above_spans(Layout, Scale),
+            {W, H} = fit_size(Groups, Spans),
+            Placements = place(Groups, Spans, #{}, W),
+            Glyphs = downscale_digits(Placements, W, H),
+            [above_text_row(R, Placements, W, Glyphs, ImageWidth,
+                            maps:get(foreground, O), maps:get(background, O))
+             || R <- lists:seq(0, H - 1)]
+    end.
+
+%% One row of the text above the bars: the ink of the digits blended over the
+%% background, the bars not reaching this far.
+-spec above_text_row(non_neg_integer(), [{non_neg_integer(), char()}],
+                     pos_integer(), #{char() => binary()}, pos_integer(),
+                     color(), color()) -> iolist().
+above_text_row(R, Placements, W, Glyphs, ImageWidth, Foreground, Background) ->
+    [pixel_color(0, coverage_at(X, Placements, W, R, Glyphs), Foreground, Background)
+     || X <- lists:seq(0, ImageWidth - 1)].
+
+%% The digits cut into groups of one, each named by the position it stands
+%% over.  A text that does not carry the digits the symbology names is refused.
+-spec digit_groups([char()], above(), binary()) -> [{non_neg_integer(), [char()]}].
+digit_groups(Digits, Layout, Text) ->
+    Count = maps:get(digits, Layout),
+    Count == length(Digits) orelse error({invalid_split, Layout, Text}),
+    [{I, [D]} || {I, D} <- lists:zip(lists:seq(0, Count - 1), Digits)].
+
+%% The segment of each symbol character, in pixels: the seven modules of the
+%% character itself, the delineators between the characters left out.
+-spec above_spans(above(), pos_integer()) -> #{non_neg_integer() => {non_neg_integer(), non_neg_integer()}}.
+above_spans(Layout, Scale) ->
+    First = maps:get(first, Layout),
+    Step = maps:get(step, Layout),
+    maps:from_list([{I, {(First + Step * I) * Scale,
+                         (First + Step * I + 7) * Scale}}
+                    || I <- lists:seq(0, maps:get(digits, Layout) - 1)]).

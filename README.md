@@ -746,11 +746,12 @@ digits of the human readable text differently in each of them:
   digit outside on the right, each of them five module widths away from the
   guard it stands next to; the five digits of each half sit under it.
 
-The two add-on coders, `ean_2` and `ean_5`, have no decorator of their own
-yet.  They answer with one row of modules rather than two: an add-on has
-nothing reaching below its body, since the standard extends only the guard
-patterns of the main symbol.  Their left quiet zone is the space that
-separates them from that symbol, which must not exceed twelve modules.
+The two add-on coders have their decorators as well, `ean_2_decor` and
+`ean_5_decor`.  The standard writes the digits of an add-on above its bars,
+one over each symbol character (GS1 5.2.5), so these pictures are the other
+way round: the text on top, the band that keeps it off the bars, the body
+below.  The add-on itself answers with one row of modules rather than two,
+since nothing in it reaches below its body.
 
 The decorators paint the symbol again, larger and in the colors a caller
 asks for, with the guards reaching below the body and the digits written
