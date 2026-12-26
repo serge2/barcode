@@ -19,6 +19,8 @@ and can be set by you explicitly.
 | `upc_a`         | 11 digits, the check digit is added    |
 | `ean13`         | 12 digits, the check digit is added    |
 | `ean8`          | 7 digits, the check digit is added     |
+| `ean_2`         | 2 digits, an add-on of an EAN/UPC code |
+| `ean_5`         | 5 digits, an add-on of an EAN/UPC code |
 | `code25std`     | digits, any number                     |
 | `code25std_crc` | digits, the check digit is added       |
 | `code25i`       | digits, any number                     |
@@ -743,6 +745,12 @@ digits of the human readable text differently in each of them:
 - `upc_a_decor` — the first digit sits outside on the left and the check
   digit outside on the right, each of them five module widths away from the
   guard it stands next to; the five digits of each half sit under it.
+
+The two add-on coders, `ean_2` and `ean_5`, have no decorator of their own
+yet.  They answer with one row of modules rather than two: an add-on has
+nothing reaching below its body, since the standard extends only the guard
+patterns of the main symbol.  Their left quiet zone is the space that
+separates them from that symbol, which must not exceed twelve modules.
 
 The decorators paint the symbol again, larger and in the colors a caller
 asks for, with the guards reaching below the body and the digits written

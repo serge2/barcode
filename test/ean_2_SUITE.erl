@@ -1,0 +1,107 @@
+-module(ean_2_SUITE).
+
+%% The contract of one coder, the two-digit add-on symbol: the shape of the
+%% symbol it reports, the bars it draws for the digits it takes, and the
+%% reason it answers with for a text it does not take.  The bars and the mix
+%% of number sets are written out here from the tables of the standard, not
+%% read back from the coder.
+
+-include_lib("stdlib/include/assert.hrl").
+
+-export([all/0, suite/0,
+         init_per_suite/1, end_per_suite/1,
+         init_per_testcase/2, end_per_testcase/2]).
+
+-export([symbol_shape/1,
+         the_bars_of_the_number_54/1,
+         the_number_sets_follow_table_5_8/1,
+         incorrect_text/1]).
+
+-spec all() -> [atom()].
+all() -> [symbol_shape,
+          the_bars_of_the_number_54,
+          the_number_sets_follow_table_5_8,
+          incorrect_text].
+
+-spec suite() -> [[]].
+suite() -> [].
+
+-spec init_per_suite([tuple()]) -> [tuple()].
+init_per_suite(Config) -> Config.
+
+-spec end_per_suite([tuple()]) -> term().
+end_per_suite(_Config) -> ok.
+
+-spec init_per_testcase(atom(), [tuple()]) -> [tuple()].
+init_per_testcase(_Case, Config) -> Config.
+
+-spec end_per_testcase(atom(), [tuple()]) -> term().
+end_per_testcase(_Case, _Config) -> ok.
+
+%%%===================================================================
+%%% Test cases
+%%%===================================================================
+
+%% The symbol is 32 modules wide and one row tall: seven modules of quiet
+%% zone, the four of the add-on guard, the two digits of seven with the two of
+%% the delineator between them, and five modules of quiet zone (GS1 tables
+%% 5-4, 5-11 and 5-12).
+symbol_shape(_Config) ->
+    lists:foreach(
+      fun(Text) ->
+              {Width, Height, Bitmap, #{text := Text}} = ean_2:encode(Text),
+              ?assertEqual({32, 1}, {Width, Height}),
+              ?assertEqual(32, bit_size(Bitmap))
+      end, [<<"00">>, <<"54">>, <<"99">>]).
+
+%% The bars of one number, written out module by module.  54 leaves a
+%% remainder of 2 upon division by four, so table 5-8 puts its left digit in
+%% set B and its right one in set A.
+the_bars_of_the_number_54(_Config) ->
+    {_, _, Bitmap, _} = ean_2:encode(<<"54">>),
+    ?assertEqual(<<0:7, 2#1011:4, 2#1001110:7, 2#01:2, 2#0100011:7, 0:5>>,
+                 Bitmap).
+
+%% Every two-digit number takes the mix of number sets table 5-8 gives: the
+%% two sevens of the bitmap are the code of the digit in the set the
+%% remainder of the number upon four names.
+the_number_sets_follow_table_5_8(_Config) ->
+    [begin
+         Text = list_to_binary(string:pad(integer_to_list(N), 2, leading, $0)),
+         {_, _, Bitmap, _} = ean_2:encode(Text),
+         <<_:7, _:4, Left:7, _:2, Right:7, _:5>> = Bitmap,
+         Digits = [N div 10, N rem 10],
+         ?assertEqual(sets(N), [set_of(Left, hd(Digits)), set_of(Right, lists:nth(2, Digits))])
+     end || N <- lists:seq(0, 99)].
+
+%% A text the symbology does not take is refused.
+incorrect_text(_Config) ->
+    ?assertException(error, incorrect_text, ean_2:encode(<<"5">>)),
+    ?assertException(error, incorrect_text, ean_2:encode(<<"543">>)),
+    ?assertException(error, incorrect_text, ean_2:encode(<<"5X">>)).
+
+%%%===================================================================
+%%% The helpers
+%%%===================================================================
+
+%% The sets table 5-8 names for a number, as the standard states them.
+-spec sets(non_neg_integer()) -> [a | b].
+sets(N) ->
+    case N rem 4 of
+        0 -> [a, a];
+        1 -> [a, b];
+        2 -> [b, a];
+        3 -> [b, b]
+    end.
+
+%% The set a seven of bars is: set A is the odd parity code of the digit, set
+%% B its mirror.
+-spec set_of(non_neg_integer(), non_neg_integer()) -> a | b.
+set_of(Code, Digit) ->
+    A = element(Digit + 1, {2#0001101, 2#0011001, 2#0010011, 2#0111101,
+                            2#0100011, 2#0110001, 2#0101111, 2#0111011,
+                            2#0110111, 2#0001011}),
+    case Code of
+        A -> a;
+        _ -> b
+    end.

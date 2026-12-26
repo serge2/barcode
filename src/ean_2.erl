@@ -1,0 +1,115 @@
+-module(ean_2).
+
+%% The two-digit add-on symbol that may accompany an EAN-13, UPC-A or UPC-E
+%% symbol (GS1 General Specifications 5.2.2.5.1).  It opens with the add-on
+%% guard bar pattern — four modules, one bar, one space, two bars — carries its
+%% two digits from number sets A and B, divided by the add-on delineator of two
+%% modules, and closes with its right quiet zone: no center guard, no stop
+%% guard, no check digit of its own.
+%%
+%% What carries the two digits' worth of checking is the mix of the number sets
+%% themselves, read off the value they hold (table 5-8): a multiple of four
+%% takes A on both hands, and the three remainders step through A and B.  The
+%% sets are the two the left half of an EAN-13 symbol uses: set A is the odd
+%% parity code, set B its mirror.
+%%
+%% The symbol answers with one row of modules, not two: nothing in an add-on
+%% reaches below the body, the standard extends only the guard bar patterns of
+%% the main symbol (5.2.3.2).  Its left quiet zone is the space that separates
+%% it from the main symbol, which must not encroach on the right quiet zone of
+%% that symbol and must not exceed twelve modules (5.2.3.6); the minimum of
+%% seven holds an EAN add-on, a UPC one asks nine.
+
+-export([
+         encode/1
+        ]).
+
+-define(CHARSET, "0123456789").
+
+% Number set A, the odd parity code; set B is its mirror, as in the left half
+% of an EAN-13 symbol.
+-define(SET_A,
+        {
+         2#0001101,
+         2#0011001,
+         2#0010011,
+         2#0111101,
+         2#0100011,
+         2#0110001,
+         2#0101111,
+         2#0111011,
+         2#0110111,
+         2#0001011
+        }).
+
+% The auxiliary patterns of the add-on symbol (GS1 table 5-4).
+-define(GUARD, <<2#1011:4>>).
+-define(DELIMITER, <<2#01:2>>).
+
+% The quiet zones, in modules: seven to separate the add-on from the main
+% symbol, five after it, which with the 20 modules of the bars give the 25 the
+% standard counts for the symbol (tables 5-11 and 5-12).
+-define(QUIET_ZONE_LEFT, 7).
+-define(QUIET_ZONE_RIGHT, 5).
+
+
+-spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
+  Text :: binary(), Width :: pos_integer(),
+  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+encode(Text) ->
+    Chars = string:to_graphemes(Text),
+    2 == length(Chars) orelse error(incorrect_text),
+    lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
+    Values = [value(C, ?CHARSET) || C <- Chars],
+    Bars = digits(Values, number_sets(Values)),
+    Bitstring = <<0:?QUIET_ZONE_LEFT, Bars/bits, 0:?QUIET_ZONE_RIGHT>>,
+    Width = bit_size(Bitstring),
+    {Width, 1, Bitstring, #{text => Text}}.
+
+
+% The bars of the add-on: the guard pattern, then a digit, each of them from
+% the number set the standard assigns it, divided by the delineator.
+-spec digits([non_neg_integer()], [a | b]) -> bitstring().
+digits([Value | Rest], [Set | Sets]) ->
+    <<?GUARD/bits, (code(Value, Set)):7, (between(Rest, Sets))/bits>>.
+
+-spec between([non_neg_integer()], [a | b]) -> bitstring().
+between([], []) ->
+    <<>>;
+
+between([Value | Rest], [Set | Sets]) ->
+    <<?DELIMITER/bits, (code(Value, Set)):7, (between(Rest, Sets))/bits>>.
+
+
+% The number sets of the two digits, from the value they carry (table 5-8).
+-spec number_sets(list(non_neg_integer())) -> [a | b].
+number_sets([D1, D2]) ->
+    case (D1 * 10 + D2) rem 4 of
+        0 -> [a, a];
+        1 -> [a, b];
+        2 -> [b, a];
+        3 -> [b, b]
+    end.
+
+
+-spec code(Value :: non_neg_integer(), Set :: a | b) -> BitCode :: non_neg_integer().
+code(Value, a) ->
+    element(Value + 1, ?SET_A);
+
+code(Value, b) ->
+    127 - code(Value, a).
+
+
+-spec value(Char :: integer(), CharSet :: list(integer())) -> Value :: non_neg_integer().
+value(Char, CharSet) ->
+    value(Char, CharSet, 0).
+
+value(Char, [Ch | Rest], Pos) ->
+    if Char == Ch -> Pos;
+       true -> value(Char, Rest, Pos + 1)
+    end.
+
+
+-spec is_member(Char :: integer(), CharSet :: list(integer())) -> boolean().
+is_member(Char, CharSet) ->
+    lists:member(Char, CharSet).
