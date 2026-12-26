@@ -25,12 +25,16 @@
 -define(QUIET_ZONE_SIZE, 10).
 
 % The second row marks the guard columns — the modules the decorator draws
-% longer than the data bars.  Where the guards sit is fixed for the symbology,
-% so the row is a constant: a solid run over each of the three guards (start 3,
-% centre 5, stop 3 modules), the data regions of the symbol empty between them.
--define(GUARD_ROW,
-        <<0:?QUIET_ZONE_SIZE, 2#111:3, 0:42, 2#11111:5, 0:42, 2#111:3,
-          0:?QUIET_ZONE_SIZE>>).
+% longer than the data bars.  The three guards sit at fixed places (start 3,
+% centre 5, stop 3 modules), but UPC-A is the one EAN/UPC symbology where the
+% row is not a constant: the standard extends the bars of the first and the
+% last digit down as well, beside the digits of the human readable text that
+% stand under them (GS1 General Specifications 5.2.3.2).  Those two are the
+% code words of the first and the last digit, so the row carries them.
+-spec guard_row(non_neg_integer(), non_neg_integer()) -> bitstring().
+guard_row(First, Last) ->
+    <<0:?QUIET_ZONE_SIZE, 2#111:3, First:7, 0:35, 2#11111:5, 0:35, Last:7,
+      2#111:3, 0:?QUIET_ZONE_SIZE>>.
 
 -spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
   Text :: binary(), Width::pos_integer(),
@@ -45,7 +49,8 @@ encode(Text) ->
     % check included, becomes the bars.
     Bitstring = h1_loop(Values ++ [Check], ?START, 1),
     Width = bit_size(Bitstring),
-    {Width, 2, <<Bitstring/bits, ?GUARD_ROW/bits>>,
+    Guards = guard_row(translate(hd(Values), l), translate(Check, r)),
+    {Width, 2, <<Bitstring/bits, Guards/bits>>,
      #{text => <<Text/bits, (integer_to_binary(Check))/bits>>}}.
 
 h1_loop([V | Rest], BinAcc, I) when I =< 6 ->

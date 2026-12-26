@@ -12,7 +12,13 @@
 %% bars stop at the body, the guards, marked in the second row of the bitmap,
 %% reach a little lower, and the digits are written under the body, inside
 %% the band the guards reach into, each group in the segment its symbology
-%% gives it and never over a guard column.  The digits are drawn in OCR-B,
+%% gives it and never over a column that reaches down into it.  A UPC-A symbol
+%% marks more than the three guards in that row: the standard extends the bars
+%% of its first and last digit down beside the digits standing outside them
+%% (GS1 5.2.3.2), so the engine reads the guards by their place — the opening
+%% run, the closing run and the run over the middle module — and not by their
+%% number, and the digits of a half keep clear of those extended bars as well.
+%% The digits are drawn in OCR-B,
 %% the monospace face the standard asks for, and their size is the engine's
 %% own business: it picks the largest size that lets every group of digits
 %% fit its segment, shrinking the font masters with area averaging so the
@@ -54,9 +60,12 @@
                    right => pos_integer(),
                    right_out => non_neg_integer()}.
 
-%% The three runs of dark modules of the guard row: the start, the center and
-%% the stop guards, each as the list of the module numbers it covers.
--type runs() :: {[non_neg_integer()], [non_neg_integer()], [non_neg_integer()]}.
+%% The runs of dark modules of the guard row: the start, the center and the
+%% stop guards, each as the list of the module numbers it covers, and the runs
+%% the symbology marks between them — the bars of the first and the last digit
+%% of a UPC-A symbol, which the standard extends down as well (GS1 5.2.3.2).
+-type runs() :: {[non_neg_integer()], [non_neg_integer()], [non_neg_integer()],
+                 [[non_neg_integer()]], [[non_neg_integer()]]}.
 
 
 -spec paint(symbol(), map(), split()) -> {pos_integer(), pos_integer(), binary()}.
@@ -141,8 +150,33 @@ is_color(_) ->
 -spec guard_runs(bitstring()) -> runs().
 guard_runs(Guards) ->
     case runs([B || <<B:1>> <= Guards], 0, [], []) of
-        [Start, Center, Stop] -> {Start, Center, Stop};
-        _ -> error({invalid_symbol, guards, Guards})
+        [] ->
+            error({invalid_symbol, guards, Guards});
+        [Start | Rest] ->
+            % The guards are the run the symbol opens with, the run it closes
+            % with, and the run the middle module of the symbol falls in.  A
+            % UPC-A symbol marks the bars of its first and last digit too, so
+            % the row carries more than the three guards: those runs are kept
+            % apart, the digits of a half have to keep clear of them as well.
+            Center = center_run(Rest, bit_size(Guards) div 2),
+            Stop = lists:last(Rest),
+            {Start, Center, Stop,
+             between(Rest, lists:last(Start), hd(Center)),
+             between(Rest, lists:last(Center), hd(Stop))}
+    end.
+
+%% The runs of the second row lying strictly between two modules.
+-spec between([[non_neg_integer()]], non_neg_integer(), non_neg_integer()) ->
+        [[non_neg_integer()]].
+between(Runs, From, To) ->
+    [Run || Run <- Runs, hd(Run) > From, lists:last(Run) < To].
+
+%% The one run of the second row a given module falls in.
+-spec center_run([[non_neg_integer()]], non_neg_integer()) -> [non_neg_integer()].
+center_run(Runs, Module) ->
+    case [Run || Run <- Runs, lists:member(Module, Run)] of
+        [Center] -> Center;
+        _ -> error({invalid_symbol, guards, none})
     end.
 
 %% The runs of 1s of a row of modules, each as the list of the module numbers
@@ -410,19 +444,22 @@ split_digits(Digits, Split, Text) ->
 %% between the center and the stop guards, and the quiet zone after the stop
 %% guard.  Each group of digits is placed in the segment its name gives it.
 -spec spans(runs(), pos_integer(), pos_integer()) -> map().
-spans({Start, Center, Stop}, Scale, ImageWidth) ->
+spans({Start, Center, Stop, Left, Right}, Scale, ImageWidth) ->
     StartFirst = hd(Start),
     CenterFirst = hd(Center),
     StopFirst = hd(Stop),
     StopLast = lists:last(Stop),
-    % The digits of a half keep clear of the guards at both ends of their
-    % segment, so the edge digits do not touch the guard bars.
+    % The digits of a half keep clear of the columns that reach down into
+    % their segment at both ends, so the edge digits do not touch a bar: the
+    % guards, and in a UPC-A symbol the bars of its first and last digit too.
     Margin = 2 * Scale,
+    LeftEdge = lists:max([lists:last(Start) | [lists:last(R) || R <- Left]]),
+    RightEdge = lists:min([StopFirst | [hd(R) || R <- Right]]),
     #{left_out => {0, StartFirst * Scale},
-      left => {(lists:last(Start) + 1) * Scale + Margin,
+      left => {(LeftEdge + 1) * Scale + Margin,
                CenterFirst * Scale - Margin},
       right => {(lists:last(Center) + 1) * Scale + Margin,
-                StopFirst * Scale - Margin},
+                RightEdge * Scale - Margin},
       right_out => {(StopLast + 1) * Scale, ImageWidth}}.
 
 %% The digits of each group placed in its segment.

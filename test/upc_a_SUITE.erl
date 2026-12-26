@@ -14,11 +14,13 @@
 
 -export([symbol_shape/1,
          png_of_the_symbol/1,
+         the_guard_row_of_the_first_and_last_digits/1,
          incorrect_text/1]).
 
 -spec all() -> [atom()].
 all() -> [symbol_shape,
           png_of_the_symbol,
+          the_guard_row_of_the_first_and_last_digits,
           incorrect_text].
 
 -spec suite() -> [[]].
@@ -77,6 +79,40 @@ png_of_the_symbol(_Config) ->
 %% eleven digits are expected, ten were given.
 incorrect_text(_Config) ->
     ?assertException(error, incorrect_text, upc_a:encode(<<"0001234567">>)).
+
+%%%===================================================================
+%%% The guard row
+%%%===================================================================
+
+%% The second row of the bitmap marks the columns the decorator draws longer
+%% than the data bars.  UPC-A is the one symbology of the family where the
+%% bars of the first and the last digit reach down too, beside the digits of
+%% the human readable text that stand under them (GS1 General Specifications
+%% 5.2.3.2).  The numbers below are the modules of the symbol, quiet zone of
+%% ten included: the start guard, the dark modules of the first digit, the
+%% center guard, the dark modules of the check digit, the stop guard.
+%% A data bar of either half, a module of the quiet zone and a space inside a
+%% guard are not marked.
+the_guard_row_of_the_first_and_last_digits(_Config) ->
+    ?assertEqual([10,11,12, 16,17,19, 55,56,57,58,59, 95,96,98,99, 102,103,104],
+                 guard_modules(<<"03600029145">>)),
+    %% The check digit of all zeros is zero too, whose right-hand code word
+    %% 1110010 puts its bars elsewhere: the row follows the digits, it is not
+    %% a constant of the symbology.
+    ?assertEqual([10,11,12, 16,17,19, 55,56,57,58,59, 95,96,97,100, 102,103,104],
+                 guard_modules(<<"00000000000">>)),
+    Marked = guard_modules(<<"03600029145">>),
+    %% Module 30 is a bar of the body of the left half, module 13 a space
+    %% inside the first digit, module 0 a module of the quiet zone.
+    [?assertEqual(false, lists:member(M, Marked)) || M <- [30, 13, 0]].
+
+%% The modules the second row of a coded symbol marks.
+-spec guard_modules(binary()) -> [non_neg_integer()].
+guard_modules(Text) ->
+    {Width, 2, Bitmap, _} = upc_a:encode(Text),
+    <<_:Width/bitstring, Guards:Width/bitstring>> = Bitmap,
+    [I || {I, 1} <- lists:zip(lists:seq(0, Width - 1),
+                              [B || <<B:1>> <= Guards])].
 
 %%%===================================================================
 %%% The texts of this coder
