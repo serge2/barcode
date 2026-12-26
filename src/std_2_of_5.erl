@@ -24,19 +24,21 @@
 -define(START, <<2#11011010:8>>).
 -define(STOP,  <<2#11010110:8>>).
 
--define(HEIGHT, 30).
+%% The quiet zone of the symbology, in modules, on each hand of the bars.
 -define(QUIET_ZONE_SIZE, 10).
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Width::pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring().
+%% The coder answers with one row of modules and the text it encoded; the
+%% height, the colors and the human readable digits are the business of
+%% `std_2_of_5_decor'.
+-spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
+  Text :: binary(), Width :: pos_integer(),
+  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
     Bitstring = loop(Chars, [], ?START),
     Width = bit_size(Bitstring),
-    Height = ?HEIGHT,
-    {Width, Height, list_to_bitstring(lists:duplicate(Height, Bitstring))}.
+    {Width, 1, Bitstring, #{text => Text}}.
 
 loop([Ch | Rest], Values, BinAcc) ->
     Value = value(Ch, ?CHARSET),

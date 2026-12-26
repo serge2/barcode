@@ -21,19 +21,20 @@
 -define(START, <<2#11011010:8>>).
 -define(STOP,  <<2#11010110:8>>).
 
--define(HEIGHT, 30).
+%% The quiet zone of the symbology, in modules, on each hand of the bars.
 -define(QUIET_ZONE_SIZE, 10).
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Width::pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring().
+%% The coder answers with one row of modules, the text it encoded with the
+%% check digit appended, and the height is left to `std_2_of_5_crc_decor'.
+-spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
+  Text :: binary(), Width :: pos_integer(),
+  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
     Bitstring = loop(Chars, [], ?START),
     Width = bit_size(Bitstring),
-    Height = ?HEIGHT,
-    {Width, Height, list_to_bitstring(lists:duplicate(Height, Bitstring))}.
+    {Width, 1, Bitstring, #{text => text_with_check(Chars)}}.
 
 loop([Ch | Rest], Values, BinAcc) ->
     Value = value(Ch, ?CHARSET),
@@ -44,6 +45,15 @@ loop([] = _Chars, Values, BinAcc) ->
     CheckSum = calc_check_sum(Values),
     CheckSumCode = translate(CheckSum),
     add_quiet_zone(<<BinAcc/bits, CheckSumCode:14, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
+
+%% The digits the bars carry, repeated for the human readable text: the text
+%% closed by the check digit drawn from them in the order `loop/3' collects
+%% them, the last digit first.
+-spec text_with_check(list(char())) -> binary().
+text_with_check(Chars) ->
+    Check = calc_check_sum(lists:reverse([value(C, ?CHARSET) || C <- Chars])),
+    <<(list_to_binary(Chars))/bits, (integer_to_binary(Check))/bits>>.
+
 
 -spec calc_check_sum(Values :: list(non_neg_integer())) -> CheckSum :: non_neg_integer().
 calc_check_sum(Values) ->

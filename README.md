@@ -812,16 +812,16 @@ ok
 |-----------|-----------|
 | ![ean_8](docs/ean_8_decor_default.png) | ![upc_a](docs/upc_a_decor_default.png) |
 
-## The decoration of an interleaved 2 of 5 code
+## The decoration of a 2 of 5 code
 
-The three interleaved 2 of 5 coders — `interl_2_of_5`, `interl_2_of_5_crc`
-and `itf_14` — answer with a single row of modules and a map: the symbology
-has no guard columns reaching below its body, so one row says everything,
-and the map carries the digits the bars spell, the check digit of the `crc`
-coder included.  `itf_14` adds the thickness of its bearer bars to the map;
-the two vertical bars are already modules of the row.
+The five 2 of 5 coders — `std_2_of_5`, `std_2_of_5_crc`, `interl_2_of_5`,
+`interl_2_of_5_crc` and `itf_14` — answer with a single row of modules and a
+map: the symbology has no guard columns reaching below its body, so one row
+says everything, and the map carries the digits the bars spell, the check
+digit of the `crc` coders included.  `itf_14` adds the thickness of its
+bearer bars to the map; the two vertical bars are already modules of the row.
 
-Each coder has its decorator, and all three hand the work to one engine,
+Each coder has its decorator, and all five hand the work to one engine,
 `itf_decor`: it scales the row, writes the digits under the bars in the same
 OCR-B face as the EAN decorators, and for a symbol that asks for it closes
 the bearer frame — a band above the body and a band below it, the digits
@@ -846,9 +846,9 @@ ok
 | `foreground` | `{R, G, B}`                         | `{0, 0, 0}`     |
 | `hri`        | the digits under the bars           | false           |
 
-| the interleaved 2 of 5 | the ITF-14 with its bearer bars |
-|------------------------|---------------------------------|
-| ![interl](docs/interl_2_of_5_decor_default.png) | ![itf_14](docs/itf_14_decor_default.png) |
+| the standard 2 of 5 | the interleaved 2 of 5 | the ITF-14 with its bearer bars |
+|---------------------|------------------------|---------------------------------|
+| ![std](docs/std_2_of_5_decor_default.png) | ![interl](docs/interl_2_of_5_decor_default.png) | ![itf_14](docs/itf_14_decor_default.png) |
 
 ## The ECI numbers
 

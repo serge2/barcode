@@ -13,12 +13,12 @@
          init_per_testcase/2, end_per_testcase/2]).
 
 -export([symbol_shape/1,
-         png_of_the_symbol/1,
+         the_text_of_the_symbol/1,
          incorrect_text/1]).
 
 -spec all() -> [atom()].
 all() -> [symbol_shape,
-          png_of_the_symbol,
+          the_text_of_the_symbol,
           incorrect_text].
 
 -spec suite() -> [[]].
@@ -50,25 +50,20 @@ end_per_testcase(_Case, _Config) ->
 %% coder, so a change of a module table shows up here as a failure.
 symbol_shape(_Config) ->
     lists:foreach(
-      fun({Text, Width, Height}) ->
-              {ReportedWidth, ReportedHeight, Bitmap} = std_2_of_5_crc:encode(Text),
-              ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
-              ?assertEqual(Width * Height, bit_size(Bitmap))
+      fun({Text, _Check, Width}) ->
+              {ReportedWidth, ReportedHeight, Bitmap, _} = std_2_of_5_crc:encode(Text),
+              ?assertEqual({Width, 1}, {ReportedWidth, ReportedHeight}),
+              ?assertEqual(Width, bit_size(Bitmap))
       end,
       accepted()).
 
-%% The bitmap of the symbol is the input of the PNG writer, which is told the
-%% same shape and writes it into the header of the file.
-png_of_the_symbol(_Config) ->
+%% The map carries the text the bars spell: the digits of the input and the
+%% check digit drawn from them.
+the_text_of_the_symbol(_Config) ->
     lists:foreach(
-      fun({Text, Width, Height}) ->
-              {W, H, Bitmap} = std_2_of_5_crc:encode(Text),
-              Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
-              ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
-                           binary:part(Png, 0, 8)),
-              ?assertEqual(<<"IHDR">>, binary:part(Png, 12, 4)),
-              ?assertMatch(<<Width:32, Height:32, 1:8, 0:8>>,
-                           binary:part(Png, 16, 10))
+      fun({Text, Check, _Width}) ->
+              {_, _, _, Info} = std_2_of_5_crc:encode(Text),
+              ?assertEqual(<<Text/bits, Check/bits>>, maps:get(text, Info))
       end,
       accepted()).
 
@@ -82,6 +77,9 @@ incorrect_text(_Config) ->
 %%% The texts of this coder
 %%%===================================================================
 
-%% {Text, Width, Height}.
+%% {Text, Check, Width}: the digits, the check digit drawn from them, and the
+%% width — eight modules of the start pattern, fourteen for every digit the
+%% bars carry, eight of the stop pattern, and the quiet zone of ten modules on
+%% each hand of them.
 accepted() ->
-    [{<<"1234">>, 106, 30}].
+    [{<<"1234">>, <<"8">>, 106}].
