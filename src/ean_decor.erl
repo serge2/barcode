@@ -39,7 +39,12 @@
 %% the background        - the color of a light module and of the quiet zone
 %% the foreground        - the color of a dark module and of the text
 %% the hri               - whether to write the encoded digits under the bars
-%% the gap               - pixels between the body of the bars and the text
+%%
+%% The distance between the body and the text is not a setting.  The standard
+%% asks for at least half a module and normally one module (GS1 5.2.5), so the
+%% engine keeps it at one module of its own: whatever the scale, the text stays
+%% as close to the bars as the standard likes it, and a caller cannot ask for a
+%% distance that would break the rule.
 
 -export([paint/3]).
 -export_type([symbol/0]).
@@ -84,7 +89,7 @@ paint_symbol(Width, Bitmap, Text, O, Split) ->
     ImageWidth = Width * Scale,
     <<Body:Width/bitstring, Guards:Width/bitstring>> = Bitmap,
     TextRows = hri_rows(Text, guard_runs(Guards), Scale, Split, O, ImageWidth),
-    Gap = maps:get(gap, O),
+    Gap = text_gap(Scale),
     ImageHeight = BarHeight + max(GuardHeight, Gap + length(TextRows)),
     Rows = [row(Y, Body, Guards, Scale, BarHeight, GuardHeight,
                 Foreground, Background, TextRows, Gap, ImageWidth)
@@ -102,8 +107,7 @@ options() ->
       guard_extension => 5,
       background => {255, 255, 255},
       foreground => {0, 0, 0},
-      hri => true,
-      gap => 4}.
+      hri => true}.
 
 -spec parse_options(map()) -> map().
 parse_options(Options) when is_map(Options) ->
@@ -120,8 +124,6 @@ check_option(guard_extension, Value, Acc) when is_integer(Value), Value >= 0 ->
     Acc#{guard_extension => Value};
 check_option(hri, Value, Acc) when is_boolean(Value) ->
     Acc#{hri => Value};
-check_option(gap, Value, Acc) when is_integer(Value), Value >= 0 ->
-    Acc#{gap => Value};
 check_option(background, Value, Acc) ->
     case is_color(Value) of
         true -> Acc#{background => Value};
@@ -142,6 +144,15 @@ is_color({R, G, B}) when is_integer(R), R >= 0, R =< 255,
     true;
 is_color(_) ->
     false.
+
+%% The free band between the bottom of the body and the top of the digits, in
+%% pixels.  GS1 5.2.5 asks for at least half a module and says that normally
+%% the minimum is one module, "which is close enough to keep the human readable
+%% interpretation associated with the symbol".  One module it is, whatever the
+%% scale: the space grows with the symbol, as the bars and the digits do.
+-spec text_gap(pos_integer()) -> pos_integer().
+text_gap(Scale) ->
+    Scale.
 
 %%% ===================================================================
 %%% The guards of the second row
@@ -320,7 +331,13 @@ color_bytes({R, G, B}) ->
 
 %% The target size of the digits: the largest width at which every group of
 %% digits still fits its segment, the height following the OCR-B proportions
-%% of the master cell.
+%% of the master cell.  A single size serves every digit of the symbol: the
+%% segment that has the least room for its digits — the halves between the
+%% guards, narrowed by the bars the standard extends down, or the quiet zone
+%% carrying a single outside digit — sets the size for all of them, and the
+%% groups with more room are spread across it.  The standard allows any
+%% reasonable character size (GS1 5.2.5), so the digits shrink with the space
+%% they are given instead of running over a bar.
 -spec fit_size([{left_out | left | right | right_out, [char()]}], map()) ->
         {pos_integer(), pos_integer()}.
 fit_size(Groups, Spans) ->

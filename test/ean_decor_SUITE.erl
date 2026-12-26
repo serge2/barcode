@@ -107,18 +107,19 @@ nothing_is_painted_in_the_guards_zone(_Config) ->
     ?assertEqual({255, 255, 255}, pixel(Samples, ImageWidth, 9 * Scale, GuardRow)).
 
 %% The text starts below the body, not below the guards: the rows from the
-%% body down to the gap carry no text, the row `gap' pixels below the body
-%% does.
+%% body down to the gap carry no text, the row one module below the body
+%% does.  The gap is the engine's own, one module wide (GS1 5.2.5), and it
+%% grows with the scale.
 the_text_starts_below_the_body(_Config) ->
-    Scale = 4,
+    Scale = 3,
     {ImageWidth, _ImageHeight, Samples} = paint(#{scale => Scale}),
     {_, _, Plain} = paint(#{scale => Scale, hri => false}),
     BarHeight = 60 * Scale,
-    %% The first guard row and the gap rows carry no text.
+    %% The first guard rows and the gap rows carry no text.
     [?assertEqual(row(Plain, ImageWidth, Y), row(Samples, ImageWidth, Y))
-     || Y <- lists:seq(BarHeight, BarHeight + 3)],
+     || Y <- lists:seq(BarHeight, BarHeight + Scale - 1)],
     %% The text starts at the row the gap ends.
-    ?assert(different(Samples, Plain, ImageWidth, BarHeight + 4)).
+    ?assert(different(Samples, Plain, ImageWidth, BarHeight + Scale)).
 
 %% The colors are the ones the caller named, in the bars and in the text.
 the_colors_are_the_ones_named(_Config) ->
@@ -133,11 +134,12 @@ the_colors_are_the_ones_named(_Config) ->
     ?assertEqual(Background, pixel(Samples, ImageWidth, 12 * Scale, 0)).
 
 %% A setting the decorator does not know, or a value it does not take, is
-%% said out loud instead of being passed over.
+%% said out loud instead of being passed over.  The gap between the bars and
+%% the text is no longer a setting at all: the engine keeps it at one module.
 invalid_option(_Config) ->
     lists:foreach(fun(Options) ->
         ?assertError({invalid_option, _, _}, paint(Options))
-    end, [#{scale => 0}, #{scale => 65}, #{shape => circle},
+    end, [#{scale => 0}, #{scale => 65}, #{shape => circle}, #{gap => 4},
           #{background => {300, 0, 0}}, #{foreground => {16, 76}}]).
 
 %% A split that does not account for every digit of the text is refused.

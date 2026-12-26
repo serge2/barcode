@@ -760,12 +760,20 @@ Font License 1.1; see LICENSE-OCR-B in the repository root.
 
 The size of the digits is the decorator's own business.  It picks the
 largest size at which every group of digits still fits its segment, keeping
-a margin to the guards, so the text grows with `scale` on its own and there
-is no option to set it.
+a margin to the guards and to the bars the standard extends down, so the
+text grows with `scale` on its own and there is no option to set it.  One
+size serves every digit of the symbol: the group with the least room sets
+it, the others are spread across the room they have.
+
+The band between the bottom of the bars and the top of the digits is not a
+setting either.  The standard asks for at least half a module and says that
+normally the minimum is one module; the decorator keeps it at one module, so
+it grows with the symbol and no caller can ask for a distance that would
+break the rule.
 
 ```erlang
 1> Symbol = ean_13:encode(<<"400638133393">>).
-{115,2,<<0,0,...>>,#{text => <<"4006381333931">>}}
+{113,2,<<0,0,...>>,#{text => <<"4006381333931">>}}
 2> {W, H, Samples} = ean_13_decor:paint(Symbol, #{scale => 6,
                                                   foreground => {16, 76, 128},
                                                   background => {247, 243, 235}}).
@@ -781,7 +789,6 @@ ok
 | `background`      | `{R, G, B}`                         | `{255,255,255}` |
 | `foreground`      | `{R, G, B}`                         | `{0, 0, 0}`     |
 | `hri`             | the digits under the bars           | true            |
-| `gap`             | pixels between the body and the text | 4              |
 
 | the EAN-13, default colors | the EAN-13, colors named above |
 |----------------------------|--------------------------------|
