@@ -26,8 +26,12 @@
 
 -define(CHARSET, "0123456789").
 
-% Number set A, the odd parity code; set B is its mirror, as in the left half
-% of an EAN-13 symbol.
+% The two number sets an add-on draws on, GS1 table 5-1 — the same two the
+% left half of an EAN-13 symbol uses.  Set A is the odd parity code, set B its
+% mirror: the bars of a B digit read as the bars of the A digit seen from the
+% other side, which leaves B with an even number of dark modules.  B is not the
+% complement of A: complementing gives set C, the code of the right half of an
+% EAN/UPC symbol, and an add-on never uses it.
 -define(SET_A,
         {
          2#0001101,
@@ -40,6 +44,20 @@
          2#0111011,
          2#0110111,
          2#0001011
+        }).
+
+-define(SET_B,
+        {
+         2#0100111,
+         2#0110011,
+         2#0011011,
+         2#0100001,
+         2#0011101,
+         2#0111001,
+         2#0000101,
+         2#0010001,
+         2#0001001,
+         2#0010111
         }).
 
 % The auxiliary patterns of the add-on symbol (GS1 table 5-4).
@@ -97,7 +115,7 @@ code(Value, a) ->
     element(Value + 1, ?SET_A);
 
 code(Value, b) ->
-    127 - code(Value, a).
+    element(Value + 1, ?SET_B).
 
 
 -spec value(Char :: integer(), CharSet :: list(integer())) -> Value :: non_neg_integer().
