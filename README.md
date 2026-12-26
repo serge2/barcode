@@ -741,7 +741,8 @@ digits of the human readable text differently in each of them:
   included — between the center and the stop guards.
 - `ean_8_decor` — all eight digits sit under the bars, four in each half.
 - `upc_a_decor` — the first digit sits outside on the left and the check
-  digit outside on the right; the five digits of each half sit under it.
+  digit outside on the right, each of them five module widths away from the
+  guard it stands next to; the five digits of each half sit under it.
 
 The decorators paint the symbol again, larger and in the colors a caller
 asks for, with the guards reaching below the body and the digits written
@@ -763,7 +764,11 @@ largest size at which every group of digits still fits its segment, keeping
 a margin to the guards and to the bars the standard extends down, so the
 text grows with `scale` on its own and there is no option to set it.  One
 size serves every digit of the symbol: the group with the least room sets
-it, the others are spread across the room they have.
+it, the others are spread across the room they have.  In a UPC-A symbol that
+group is the pair of outside digits: standing five modules from the guards
+leaves them four modules of quiet zone each, so four modules is the width of
+every digit of the symbol — which is also the most the standard asks those
+two digits not to exceed.
 
 The band between the bottom of the bars and the top of the digits is not a
 setting either.  The standard asks for at least half a module and says that

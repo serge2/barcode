@@ -32,6 +32,18 @@
 %% `#{left_out => 0, left => 4, right => 4, right_out => 0}', UPC-A
 %% `#{left_out => 1, left => 5, right => 5, right_out => 1}'.
 %%
+%% A symbology may also name how far its outside digits stand from the guards,
+%% in modules: UPC-A keeps its first digit five module widths to the left of
+%% the start guard and its check digit five module widths to the right of the
+%% stop guard (GS1 5.2.5), so its split carries `left_out_offset => 5' and
+%% `right_out_offset => 5'.  Such a digit is anchored at that distance rather
+%% than centered in the quiet zone, and since one size serves every digit of
+%% the symbol, the room the offset leaves is what sets the size for all of
+%% them — for UPC-A four modules, which is the width the standard asks the
+%% outside digits not to exceed.  EAN-13 names no offset: its leftmost digit
+%% is only asked to stand to the left of the start guard, in line with the
+%% others.
+%%
 %% The settings are:
 %% the scale             - pixels per module
 %% the bar_height        - the body of the bars, in modules
@@ -59,11 +71,15 @@
 
 %% The digits of the human readable text, from the left: how many sit outside
 %% the left guard, how many under the left half, how many under the right
-%% half, and how many outside the right guard.
+%% half, and how many outside the right guard.  The offsets, in modules, say
+%% how far the outside digits stand from the guards; a symbology that names
+%% none keeps its quiet zone as the segment of those digits.
 -type split() :: #{left_out => non_neg_integer(),
                    left => pos_integer(),
                    right => pos_integer(),
-                   right_out => non_neg_integer()}.
+                   right_out => non_neg_integer(),
+                   left_out_offset => non_neg_integer(),
+                   right_out_offset => non_neg_integer()}.
 
 %% The runs of dark modules of the guard row: the start, the center and the
 %% stop guards, each as the list of the module numbers it covers, and the runs
@@ -428,9 +444,9 @@ hri_rows(Text, Runs, Scale, Split, O, ImageWidth) ->
         true ->
             Digits = [D || D <- binary_to_list(Text), D >= $0, D =< $9],
             Groups = split_digits(Digits, Split, Text),
-            Spans = spans(Runs, Scale, ImageWidth),
+            Spans = spans(Runs, Split, Scale, ImageWidth),
             {W, H} = fit_size(Groups, Spans),
-            Placements = place(Groups, Spans, W),
+            Placements = place(Groups, Spans, Split, W),
             Glyphs = downscale_digits(Placements, W, H),
             [text_row(R, Placements, W, Glyphs, ImageWidth)
              || R <- lists:seq(0, H - 1)]
@@ -460,8 +476,11 @@ split_digits(Digits, Split, Text) ->
 %% guard, the space between the start and the center guards, the space
 %% between the center and the stop guards, and the quiet zone after the stop
 %% guard.  Each group of digits is placed in the segment its name gives it.
--spec spans(runs(), pos_integer(), pos_integer()) -> map().
-spans({Start, Center, Stop, Left, Right}, Scale, ImageWidth) ->
+%% The segments of the outside digits stop short of the guards by the offset
+%% the symbology names, so the distance the standard asks for is the edge of
+%% their segment, not a wish.
+-spec spans(runs(), split(), pos_integer(), pos_integer()) -> map().
+spans({Start, Center, Stop, Left, Right}, Split, Scale, ImageWidth) ->
     StartFirst = hd(Start),
     CenterFirst = hd(Center),
     StopFirst = hd(Stop),
@@ -472,32 +491,52 @@ spans({Start, Center, Stop, Left, Right}, Scale, ImageWidth) ->
     Margin = 2 * Scale,
     LeftEdge = lists:max([lists:last(Start) | [lists:last(R) || R <- Left]]),
     RightEdge = lists:min([StopFirst | [hd(R) || R <- Right]]),
-    #{left_out => {0, StartFirst * Scale},
+    LeftOut = maps:get(left_out_offset, Split, 0),
+    RightOut = maps:get(right_out_offset, Split, 0),
+    #{left_out => {0, (StartFirst - LeftOut) * Scale},
       left => {(LeftEdge + 1) * Scale + Margin,
                CenterFirst * Scale - Margin},
       right => {(lists:last(Center) + 1) * Scale + Margin,
                 RightEdge * Scale - Margin},
-      right_out => {(StopLast + 1) * Scale, ImageWidth}}.
+      right_out => {(StopLast + 1 + RightOut) * Scale, ImageWidth}}.
 
-%% The digits of each group placed in its segment.
--spec place([{left_out | left | right | right_out, [char()]}], map(),
+%% The digits of each group placed in its segment.  A group whose symbology
+%% names an offset to the guards is anchored at the edge of its segment next to
+%% the symbol; the others are laid out across their segment as a whole.
+-spec place([{left_out | left | right | right_out, [char()]}], map(), split(),
             pos_integer()) ->
         [{non_neg_integer(), char()}].
-place(Groups, Spans, W) ->
-    lists:append([spread(Digits, maps:get(Name, Spans), W)
+place(Groups, Spans, Split, W) ->
+    lists:append([spread(Name, maps:get(Name, Split, 0), Digits,
+                         maps:get(Name, Spans), W)
                   || {Name, Digits} <- Groups]).
 
-%% The digits of one group across one span: a single digit sits in the middle
-%% of the span, several are spread edge to edge with the space between them
-%% shared out, so the first starts at the left edge of the span and the last
-%% ends at its right edge.
--spec spread([char()], {non_neg_integer(), non_neg_integer()}, pos_integer()) ->
+%% The digits of one group across one span.  The digits of a half are spread
+%% edge to edge, the space between them shared out, so the first starts at the
+%% left edge of the span and the last ends at its right edge; a single one sits
+%% in the middle of it.  An outside group that has an offset is anchored
+%% instead, at the edge of its segment next to the symbol: the standard places
+%% the right-hand side of the first digit five module widths to the left of the
+%% start guard and the left-hand side of the last one five module widths to the
+%% right of the stop guard (GS1 5.2.5), so those digits sit where that edge is,
+%% not where the middle of the quiet zone happens to be.
+-spec spread(left_out | left | right | right_out, non_neg_integer(), [char()],
+             {non_neg_integer(), non_neg_integer()}, pos_integer()) ->
         [{non_neg_integer(), char()}].
-spread([], _Span, _W) ->
+spread(left_out, _Count, [], _Span, _W) ->
     [];
-spread([_D] = Digits, {X0, X1}, W) ->
+spread(left_out, _Offset, Digits, {_X0, X1}, W) when _Offset > 0 ->
+    N = length(Digits),
+    [{X1 - (N - I) * W, D} || {I, D} <- lists:zip(lists:seq(0, N - 1), Digits)];
+spread(right_out, _Count, [], _Span, _W) ->
+    [];
+spread(right_out, _Offset, Digits, {X0, _X1}, W) when _Offset > 0 ->
+    [{X0 + I * W, D} || {I, D} <- lists:zip(lists:seq(0, length(Digits) - 1), Digits)];
+spread(_Name, _Count, [], _Span, _W) ->
+    [];
+spread(_Name, _Count, [_D] = Digits, {X0, X1}, W) ->
     [{X0 + max(0, X1 - X0 - W) div 2, D} || D <- Digits];
-spread(Digits, {X0, X1}, W) ->
+spread(_Name, _Count, Digits, {X0, X1}, W) ->
     N = length(Digits),
     Slack = max(0, (X1 - X0) - N * W),
     [{X0 + (Slack * I) div (N - 1) + I * W, D}

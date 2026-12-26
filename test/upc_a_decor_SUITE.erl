@@ -14,12 +14,14 @@
          init_per_testcase/2, end_per_testcase/2]).
 
 -export([the_first_and_last_digits_sit_outside_the_guards/1,
+         the_outside_digits_stand_five_modules_from_the_guards/1,
          the_digits_fill_the_two_halves/1,
          the_bars_of_the_first_and_last_digits_reach_down/1,
          the_digits_keep_clear_of_the_columns_that_reach_down/1]).
 
 -spec all() -> [atom()].
 all() -> [the_first_and_last_digits_sit_outside_the_guards,
+          the_outside_digits_stand_five_modules_from_the_guards,
           the_digits_fill_the_two_halves,
           the_bars_of_the_first_and_last_digits_reach_down,
           the_digits_keep_clear_of_the_columns_that_reach_down].
@@ -49,9 +51,25 @@ end_per_testcase(_Case, _Config) -> ok.
 the_first_and_last_digits_sit_outside_the_guards(_Config) ->
     TextX = text_pixels(),
     ?assert(lists:any(fun(X) -> X < 36 end, TextX)),
-    %% The check digit sits centered in the quiet zone after the stop guard
-    %% (modules 104..112, pixels 416..451): its cell is the middle of it.
-    ?assert(lists:any(fun(X) -> X >= 425 andalso X < 445 end, TextX)).
+    ?assert(lists:any(fun(X) -> X >= 416 end, TextX)).
+
+%% The standard places the right-hand side of the first digit five module
+%% widths to the left of the leftmost guard bar, and the left-hand side of the
+%% last digit five module widths to the right of the rightmost one (GS1
+%% 5.2.5).  At scale 4 the start guard opens at module 9 and the stop guard
+%% closes at module 103, so the first digit ends at pixel 16 and the check
+%% digit begins at pixel 436; the band between them and the guards carries no
+%% ink.  One size serves every digit of the symbol, so the room the offsets
+%% leave — four modules — is the width of all of them, which is the most the
+%% standard asks the outside digits not to exceed.
+the_outside_digits_stand_five_modules_from_the_guards(_Config) ->
+    TextX = text_pixels(),
+    %% The cell of the first digit is pixels 0..15, that of the check digit
+    %% 436..451; the ink of a digit sits inside its cell, not at its edge.
+    ?assert(lists:any(fun(X) -> X >= 0 andalso X < 16 end, TextX)),
+    ?assertEqual([], [X || X <- TextX, X >= 16 andalso X < 36]),
+    ?assert(lists:any(fun(X) -> X >= 436 andalso X < 452 end, TextX)),
+    ?assertEqual([], [X || X <- TextX, X >= 416 andalso X < 436]).
 
 %% The five digits of the left half fill the space between the start and the
 %% center guards (modules 12..53), the five of the right half the space
