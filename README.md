@@ -824,11 +824,12 @@ bearer bars to the map; the two vertical bars are already modules of the row.
 Each coder has its decorator, and all five hand the work to one engine,
 `itf_decor`: it scales the row, writes the digits under the bars in the same
 OCR-B face as the EAN decorators, and for a symbol that asks for it closes
-the bearer frame — a band above the body and a band below it, the digits
-standing inside the frame.  The digits are spread edge to edge across the
-width the bars occupy, the quiet zone left clean, and one size serves all of
-them.  The human readable text of this symbology is left to the application,
-so it comes only when `hri` is asked for.
+the bearer frame — a band above the body and a band below it.  The digits of
+such a symbol go under the frame and never over its vertical bars: they are
+spread across the room between them.  Otherwise the digits are spread edge to
+edge across the width the bars occupy, the quiet zone left clean, and one
+size serves all of them.  The human readable text of this symbology is left
+to the application, so it comes only when `hri` is asked for.
 
 ```erlang
 1> Symbol = itf_14:encode(<<"00000000000000">>).

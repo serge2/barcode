@@ -13,7 +13,8 @@
 %% A symbol whose map carries `bearer_zone' gets the bearer bars of an ITF-14
 %% carton: the two vertical bars are already in the row the coder answered
 %% with, and the engine adds the horizontal band above the body and the one
-%% below it, the digits standing inside the frame.
+%% below it.  The frame closes the body off, and the digits of the text stand
+%% under the lower band, spread across the room between the vertical bars.
 %%
 %% The settings are:
 %% the scale             - pixels per module
@@ -36,9 +37,10 @@ paint({Width, 1, Bitmap, Info}, Options) ->
     Foreground = maps:get(foreground, O),
     Background = maps:get(background, O),
     ImageWidth = Width * Scale,
-    Bearer = maps:get(bearer_zone, Info, 0) * Scale,
+    BearerModules = maps:get(bearer_zone, Info, 0),
+    Bearer = BearerModules * Scale,
     Text = maps:get(text, Info, undefined),
-    TextRows = text_rows(Text, Bitmap, Scale, O, ImageWidth),
+    TextRows = text_rows(Text, Bitmap, Scale, O, ImageWidth, BearerModules),
     TextHeight = length(TextRows),
     Gap = case TextRows of
               [] -> 0;
@@ -48,10 +50,10 @@ paint({Width, 1, Bitmap, Info}, Options) ->
              [[solid_row(ImageWidth, Foreground) || _ <- lists:seq(1, Bearer)],
               [bar_row(Bitmap, Scale, Foreground, Background)
                || _ <- lists:seq(1, BarHeight)],
+              [solid_row(ImageWidth, Foreground) || _ <- lists:seq(1, Bearer)],
               [solid_row(ImageWidth, Background) || _ <- lists:seq(1, Gap)],
-              TextRows,
-              [solid_row(ImageWidth, Foreground) || _ <- lists:seq(1, Bearer)]]),
-    {ImageWidth, Bearer + BarHeight + Gap + TextHeight + Bearer,
+              TextRows]),
+    {ImageWidth, Bearer + BarHeight + Bearer + Gap + TextHeight,
      iolist_to_binary(Rows)};
 paint({_, Height, _, _}, _Options) when Height =/= 1 ->
     error({invalid_symbol, Height}).
@@ -122,18 +124,18 @@ color_bytes({R, G, B}) ->
 %%% ===================================================================
 
 %% The rows of the human readable text: the digits of the symbol spread
-%% across the width its bars occupy, in the largest size that fits it.
+%% across the room the text has, in the largest size that fits it.
 -spec text_rows(binary() | undefined, bitstring(), pos_integer(), map(),
-                pos_integer()) -> [iolist()].
-text_rows(undefined, _Bitmap, _Scale, _O, _ImageWidth) ->
+                pos_integer(), non_neg_integer()) -> [iolist()].
+text_rows(undefined, _Bitmap, _Scale, _O, _ImageWidth, _BearerModules) ->
     [];
-text_rows(Text, Bitmap, Scale, O, ImageWidth) ->
+text_rows(Text, Bitmap, Scale, O, ImageWidth, BearerModules) ->
     case maps:get(hri, O) of
         false ->
             [];
         true ->
             Digits = [D || D <- binary_to_list(Text), D >= $0, D =< $9],
-            Span = bars_span(Bitmap, Scale),
+            Span = text_span(Bitmap, Scale, BearerModules),
             {W, H} = ocrb_text:fit_size([{bars, Digits}], #{bars => Span}),
             Placements = spread(Digits, Span, W),
             Glyphs = ocrb_text:glyphs(Placements, W, H),
@@ -141,6 +143,17 @@ text_rows(Text, Bitmap, Scale, O, ImageWidth) ->
                        maps:get(foreground, O), maps:get(background, O))
              || R <- lists:seq(0, H - 1)]
     end.
+
+%% The room the text has: the width between the two vertical bearer bars, so
+%% that the digits never sit over the frame.  Without a bearer zone the digits
+%% go from the first dark module of the row to the last one, the quiet zone
+%% left out.
+-spec text_span(bitstring(), pos_integer(), non_neg_integer()) ->
+        {non_neg_integer(), non_neg_integer()}.
+text_span(Bitmap, Scale, BearerModules) when BearerModules > 0 ->
+    {BearerModules * Scale, (bit_size(Bitmap) - BearerModules) * Scale};
+text_span(Bitmap, Scale, 0) ->
+    bars_span(Bitmap, Scale).
 
 %% The width the bars occupy, in pixels: from the first dark module of the row
 %% to the last one, the quiet zone left out.

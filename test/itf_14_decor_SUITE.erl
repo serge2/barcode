@@ -1,7 +1,7 @@
 -module(itf_14_decor_SUITE).
 
 %% The painting of an ITF-14 carton symbol: the bearer frame the decorator
-%% closes around the body, and the digits of the text standing inside it.
+%% closes around the body, and the digits of the text written under it.
 
 -include_lib("stdlib/include/assert.hrl").
 
@@ -10,12 +10,12 @@
          init_per_testcase/2, end_per_testcase/2]).
 
 -export([the_bearer_frame/1,
-         the_text_stands_inside_the_frame/1,
+         the_text_stands_below_the_frame/1,
          no_frame_without_a_bearer_zone/1]).
 
 -spec all() -> [atom()].
 all() -> [the_bearer_frame,
-          the_text_stands_inside_the_frame,
+          the_text_stands_below_the_frame,
           no_frame_without_a_bearer_zone].
 
 -spec suite() -> [[]].
@@ -59,8 +59,10 @@ the_bearer_frame(_Config) ->
     ?assertEqual(<<0, 0, 0>>,
                  binary:part(Samples, (ImageWidth - 1) * 3, 3)).
 
-%% The digits are written under the body and above the lower bearer band.
-the_text_stands_inside_the_frame(_Config) ->
+%% The digits are written under the lower bearer band, and they stay between
+%% the two vertical ones: the frame keeps the body, the text keeps the room
+%% inside it.
+the_text_stands_below_the_frame(_Config) ->
     Scale = 4,
     Bearer = 5 * Scale,
     {ImageWidth, PlainHeight, _} = paint(#{scale => Scale, bar_height => 20}),
@@ -68,16 +70,22 @@ the_text_stands_inside_the_frame(_Config) ->
                                        hri => true}),
     ?assert(TextHeight > PlainHeight + Scale),
     Body = PlainHeight - 2 * Bearer,
-    %% the band one module below the body is light, the digits come after it
-    ?assertEqual(solid_row(ImageWidth, <<255, 255, 255>>),
-                 row(Samples, ImageWidth, Bearer + Body)),
-    Ink = [X || X <- lists:seq(0, ImageWidth - 1),
-               Y <- lists:seq(Bearer + Body + 2 * Scale, TextHeight - Bearer - 1),
-               binary:at(Samples, (Y * ImageWidth + X) * 3) < 128],
-    ?assert(Ink =/= []),
-    %% and the lower band is still the solid bearer bar it was
+    %% the frame ends where it ended without the text: the lower band is the
+    %% last row of it, solid dark, and the row under it is the light gap
     ?assertEqual(solid_row(ImageWidth, <<0, 0, 0>>),
-                 row(Samples, ImageWidth, TextHeight - 1)).
+                 row(Samples, ImageWidth, Bearer + Body + Bearer - 1)),
+    ?assertEqual(solid_row(ImageWidth, <<255, 255, 255>>),
+                 row(Samples, ImageWidth, Bearer + Body + Bearer)),
+    %% the digits come after the gap, and the last row of the picture is one
+    %% of them, not the bearer band any more
+    ?assert(not is_solid_row(row(Samples, ImageWidth, TextHeight - 1))),
+    Ink = [{X, Y} || X <- lists:seq(0, ImageWidth - 1),
+                     Y <- lists:seq(Bearer + Body + Bearer + Scale, TextHeight - 1),
+                     binary:at(Samples, (Y * ImageWidth + X) * 3) < 128],
+    ?assert(Ink =/= []),
+    %% no ink of a digit reaches the vertical bearer bars or the quiet zone
+    ?assertEqual([], [P || {X, _} = P <- Ink,
+                           X < Bearer orelse X >= ImageWidth - Bearer]).
 
 %% A symbol whose map says nothing about a bearer zone gets no frame: the
 %% decorator paints the body and nothing else.
@@ -104,3 +112,8 @@ row(Samples, RowSize, Y) ->
 -spec solid_row(pos_integer(), binary()) -> binary().
 solid_row(ImageWidth, Color) ->
     binary:copy(Color, ImageWidth).
+
+-spec is_solid_row(binary()) -> boolean().
+is_solid_row(Row) ->
+    Same = binary:copy(binary:part(Row, 0, 3), byte_size(Row) div 3),
+    binary:longest_common_prefix([Row, Same]) =:= byte_size(Row).
