@@ -22,7 +22,10 @@
 -define(MIDDLE, <<2#01010:5>>).
 -define(STOP, <<2#101:3>>).
 
--define(QUIET_ZONE_SIZE, 10).
+% The quiet zone of the symbology, in modules: 7 on each hand, which with the
+% 67 modules of the bars gives the 81 modules of the symbol (GS1 General
+% Specifications, tables 5-11 and 5-12).
+-define(QUIET_ZONE_SIZE, 7).
 
 % The second row marks the guard columns — the modules the decorator draws
 % longer than the data bars.  Where the guards sit is fixed for the symbology,

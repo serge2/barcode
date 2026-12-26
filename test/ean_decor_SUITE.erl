@@ -127,10 +127,10 @@ the_colors_are_the_ones_named(_Config) ->
     Background = {247, 243, 235},
     {ImageWidth, _ImageHeight, Samples} =
         paint(#{scale => Scale, foreground => Foreground, background => Background}),
-    %% The start guard begins at module 10 (after the quiet zone): its first
-    %% module is a bar, the next a space.
-    ?assertEqual(Foreground, pixel(Samples, ImageWidth, 10 * Scale, 0)),
-    ?assertEqual(Background, pixel(Samples, ImageWidth, 11 * Scale, 0)).
+    %% The start guard begins at module 11 (after the quiet zone of eleven
+    %% modules): its first module is a bar, the next a space.
+    ?assertEqual(Foreground, pixel(Samples, ImageWidth, 11 * Scale, 0)),
+    ?assertEqual(Background, pixel(Samples, ImageWidth, 12 * Scale, 0)).
 
 %% A setting the decorator does not know, or a value it does not take, is
 %% said out loud instead of being passed over.

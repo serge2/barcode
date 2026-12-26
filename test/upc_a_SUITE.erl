@@ -88,18 +88,19 @@ incorrect_text(_Config) ->
 %% than the data bars.  UPC-A is the one symbology of the family where the
 %% bars of the first and the last digit reach down too, beside the digits of
 %% the human readable text that stand under them (GS1 General Specifications
-%% 5.2.3.2).  The numbers below are the modules of the symbol, quiet zone of
-%% ten included: the start guard, the dark modules of the first digit, the
+%% 5.2.3.2).  The numbers below are the modules of the symbol, the quiet zone
+%% of nine modules on each hand included: the start guard, the dark modules of
+%% the first digit, the
 %% center guard, the dark modules of the check digit, the stop guard.
 %% A data bar of either half, a module of the quiet zone and a space inside a
 %% guard are not marked.
 the_guard_row_of_the_first_and_last_digits(_Config) ->
-    ?assertEqual([10,11,12, 16,17,19, 55,56,57,58,59, 95,96,98,99, 102,103,104],
+    ?assertEqual([9,10,11, 15,16,18, 54,55,56,57,58, 94,95,97,98, 101,102,103],
                  guard_modules(<<"03600029145">>)),
     %% The check digit of all zeros is zero too, whose right-hand code word
     %% 1110010 puts its bars elsewhere: the row follows the digits, it is not
     %% a constant of the symbology.
-    ?assertEqual([10,11,12, 16,17,19, 55,56,57,58,59, 95,96,97,100, 102,103,104],
+    ?assertEqual([9,10,11, 15,16,18, 54,55,56,57,58, 94,95,96,99, 101,102,103],
                  guard_modules(<<"00000000000">>)),
     Marked = guard_modules(<<"03600029145">>),
     %% Module 30 is a bar of the body of the left half, module 13 a space
@@ -120,4 +121,4 @@ guard_modules(Text) ->
 
 %% {Text, Width, Height}.
 accepted() ->
-    [{<<"00012345678">>, 115, 2}].
+    [{<<"00012345678">>, 113, 2}].

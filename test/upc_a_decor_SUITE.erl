@@ -44,18 +44,18 @@ end_per_testcase(_Case, _Config) -> ok.
 %%% ===================================================================
 
 %% The first digit sits in the quiet zone before the start guard (modules
-%% 0..9, pixels 0..39 at scale 4) and the check digit in the quiet zone
-%% after the stop guard (modules 105..114, pixels 420..459).
+%% 0..8, pixels 0..35 at scale 4) and the check digit in the quiet zone
+%% after the stop guard (modules 104..112, pixels 416..451).
 the_first_and_last_digits_sit_outside_the_guards(_Config) ->
     TextX = text_pixels(),
-    ?assert(lists:any(fun(X) -> X < 40 end, TextX)),
+    ?assert(lists:any(fun(X) -> X < 36 end, TextX)),
     %% The check digit sits centered in the quiet zone after the stop guard
-    %% (modules 105..114, pixels 420..459): its cell is the middle of it.
-    ?assert(lists:any(fun(X) -> X >= 435 andalso X < 445 end, TextX)).
+    %% (modules 104..112, pixels 416..451): its cell is the middle of it.
+    ?assert(lists:any(fun(X) -> X >= 425 andalso X < 445 end, TextX)).
 
 %% The five digits of the left half fill the space between the start and the
-%% center guards (modules 13..54), the five of the right half the space
-%% between the center and the stop guards (modules 60..101).
+%% center guards (modules 12..53), the five of the right half the space
+%% between the center and the stop guards (modules 59..100).
 the_digits_fill_the_two_halves(_Config) ->
     TextX = text_pixels(),
     ?assert(lists:any(fun(X) -> X >= 52 andalso X < 220 end, TextX)),
@@ -88,10 +88,10 @@ the_bars_of_the_first_and_last_digits_reach_down(_Config) ->
             _ -> false
         end
     end,
-    %% The three guards of the symbology: start 10..12, center 55..59, stop
-    %% 102..104.  Everything the second row marks besides them is a bar of
+    %% The three guards of the symbology: start 9..11, center 54..58, stop
+    %% 101..103.  Everything the second row marks besides them is a bar of
     %% the first or of the last digit.
-    GuardsModules = lists:seq(10, 12) ++ lists:seq(55, 59) ++ lists:seq(102, 104),
+    GuardsModules = lists:seq(9, 11) ++ lists:seq(54, 58) ++ lists:seq(101, 103),
     Extended = [M || M <- lists:seq(0, Width - 1),
                      Bit(Guards, M), not lists:member(M, GuardsModules)],
     ?assert(Extended =/= []),

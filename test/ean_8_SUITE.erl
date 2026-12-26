@@ -84,4 +84,4 @@ incorrect_text(_Config) ->
 
 %% {Text, Width, Height}.
 accepted() ->
-    [{<<"0000000">>, 87, 2}].
+    [{<<"0000000">>, 81, 2}].

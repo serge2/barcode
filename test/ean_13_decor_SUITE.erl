@@ -42,31 +42,31 @@ end_per_testcase(_Case, _Config) -> ok.
 %%% ===================================================================
 
 %% The first digit sits in the quiet zone before the start guard, which
-%% begins at module 10: at scale 4 the quiet zone is the pixels 0..39.
+%% begins at module 11: at scale 4 the quiet zone is the pixels 0..43.
 the_first_digit_sits_left_of_the_start_guard(_Config) ->
     TextX = text_pixels(),
-    ?assert(lists:any(fun(X) -> X < 40 end, TextX)),
+    ?assert(lists:any(fun(X) -> X < 44 end, TextX)),
     %% The digit is centered in the quiet zone, not at its edge.
     ?assert(lists:any(fun(X) -> X >= 15 end, TextX)).
 
 %% The six digits of the left half fill the space between the start and the
-%% center guards (modules 13..54), the six of the right half the space
-%% between the center and the stop guards (modules 60..101).
+%% center guards (modules 14..55), the six of the right half the space
+%% between the center and the stop guards (modules 61..102).
 the_digits_fill_the_two_halves(_Config) ->
     TextX = text_pixels(),
     ?assert(lists:any(fun(X) -> X >= 52 andalso X < 220 end, TextX)),
     ?assert(lists:any(fun(X) -> X >= 240 andalso X < 408 end, TextX)),
     %% The last digit sits in the last cell of the right half.  The digits
     %% keep a margin from the guards, so the cell ends two modules (eight
-    %% pixels) before the stop guard at pixel 408.
+    %% pixels) before the stop guard at pixel 412.
     ?assert(lists:any(fun(X) -> X >= 380 andalso X < 400 end, TextX)).
 
-%% Nothing is written over the center guard (modules 55..59) nor to the
-%% right of the stop guard (modules 105..114).
+%% Nothing is written over the center guard (modules 56..60) nor to the
+%% right of the stop guard (modules 106..112).
 nothing_is_written_over_the_center_guard(_Config) ->
     TextX = text_pixels(),
-    ?assertEqual([], [X || X <- TextX, X >= 220 andalso X < 240]),
-    ?assertEqual([], [X || X <- TextX, X >= 420]).
+    ?assertEqual([], [X || X <- TextX, X >= 224 andalso X < 244]),
+    ?assertEqual([], [X || X <- TextX, X >= 424]).
 
 %%% ===================================================================
 %%% The helpers

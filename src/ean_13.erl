@@ -39,15 +39,20 @@
 -define(MIDDLE, <<2#01010:5>>).
 -define(STOP, <<2#101:3>>).
 
--define(QUIET_ZONE_SIZE, 10).
+% The quiet zone of the symbology, in modules: 11 to the left of the start
+% guard and 7 to the right of the stop guard, which with the 95 modules of the
+% bars gives the 113 modules of the symbol (GS1 General Specifications,
+% tables 5-11 and 5-12).
+-define(QUIET_ZONE_LEFT, 11).
+-define(QUIET_ZONE_RIGHT, 7).
 
 % The second row marks the guard columns — the modules the decorator draws
 % longer than the data bars.  Where the guards sit is fixed for the symbology,
 % so the row is a constant: a solid run over each of the three guards (start 3,
 % centre 5, stop 3 modules), the data regions of the symbol empty between them.
 -define(GUARD_ROW,
-        <<0:?QUIET_ZONE_SIZE, 2#111:3, 0:42, 2#11111:5, 0:42, 2#111:3,
-          0:?QUIET_ZONE_SIZE>>).
+        <<0:?QUIET_ZONE_LEFT, 2#111:3, 0:42, 2#11111:5, 0:42, 2#111:3,
+          0:?QUIET_ZONE_RIGHT>>).
 
 -spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
   Text :: binary(), Width::pos_integer(),
@@ -81,7 +86,7 @@ h2_loop([V | Rest], BinAcc) ->
     h2_loop(Rest, <<BinAcc/bits, Code:7>>);
 
 h2_loop([], BinAcc) ->
-    add_quiet_zone(<<BinAcc/bits, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
+    add_quiet_zone(<<BinAcc/bits, ?STOP/bits>>, ?QUIET_ZONE_LEFT, ?QUIET_ZONE_RIGHT).
 
 
 -spec calc_check_sum(Values :: list(non_neg_integer())) -> CheckSum :: non_neg_integer().
@@ -121,7 +126,7 @@ translate(Value, g) ->
 is_member(Char, CharSet) ->
     lists:member(Char, CharSet).
 
--spec add_quiet_zone(bitstring(), non_neg_integer()) -> bitstring().
-add_quiet_zone(BarCodeData, QuietZoneSize) ->
-    <<0:QuietZoneSize, BarCodeData/bits, 0:QuietZoneSize>>.
+-spec add_quiet_zone(bitstring(), non_neg_integer(), non_neg_integer()) -> bitstring().
+add_quiet_zone(BarCodeData, Left, Right) ->
+    <<0:Left, BarCodeData/bits, 0:Right>>.
 

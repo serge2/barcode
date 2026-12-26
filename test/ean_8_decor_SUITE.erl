@@ -39,24 +39,24 @@ end_per_testcase(_Case, _Config) -> ok.
 %%% ===================================================================
 
 %% The four digits of the left half fill the space between the start and the
-%% center guards (modules 13..40), the four of the right half the space
-%% between the center and the stop guards (modules 46..73).
+%% center guards (modules 10..37), the four of the right half the space
+%% between the center and the stop guards (modules 43..70).
 the_digits_fill_the_two_halves(_Config) ->
     TextX = text_pixels(),
     ?assert(lists:any(fun(X) -> X >= 52 andalso X < 164 end, TextX)),
     ?assert(lists:any(fun(X) -> X >= 184 andalso X < 296 end, TextX)),
     %% The last digit sits in the last cell of the right half.  The digits
     %% keep a margin from the guards, so the cell ends two modules (eight
-    %% pixels) before the stop guard at pixel 296.
+    %% pixels) before the stop guard at pixel 284.
     ?assert(lists:any(fun(X) -> X >= 268 andalso X < 288 end, TextX)).
 
-%% Nothing is written in the quiet zones (modules 0..9 and 77..86) nor over
-%% the center guard (modules 41..45).
+%% Nothing is written in the quiet zones (modules 0..6 and 74..80) nor over
+%% the center guard (modules 38..42).
 nothing_is_written_outside_the_guards(_Config) ->
     TextX = text_pixels(),
-    ?assertEqual([], [X || X <- TextX, X < 40]),
-    ?assertEqual([], [X || X <- TextX, X >= 308]),
-    ?assertEqual([], [X || X <- TextX, X >= 164 andalso X < 184]).
+    ?assertEqual([], [X || X <- TextX, X < 28]),
+    ?assertEqual([], [X || X <- TextX, X >= 296]),
+    ?assertEqual([], [X || X <- TextX, X >= 152 andalso X < 172]).
 
 %%% ===================================================================
 %%% The helpers
