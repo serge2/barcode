@@ -39,50 +39,58 @@
 -define(MIDDLE, <<2#01010:5>>).
 -define(STOP, <<2#101:3>>).
 
--define(HEIGHT, 30).
 -define(QUIET_ZONE_SIZE, 10).
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
+% The second row marks the guard columns — the modules the decorator draws
+% longer than the data bars.  Where the guards sit is fixed for the symbology,
+% so the row is a constant: a solid run over each of the three guards (start 3,
+% centre 5, stop 3 modules), the data regions of the symbol empty between them.
+-define(GUARD_ROW,
+        <<0:?QUIET_ZONE_SIZE, 2#111:3, 0:42, 2#11111:5, 0:42, 2#111:3,
+          0:?QUIET_ZONE_SIZE>>).
+
+-spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
   Text :: binary(), Width::pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring().
+  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     12 == length(Chars) orelse error(incorrect_text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
-    [FirstChar | RestChars] = Chars,
-    FirstValue = value(FirstChar, ?CHARSET),
+    Values = [value(C, ?CHARSET) || C <- Chars],
+    Check = calc_check_sum(Values),
+    [FirstValue | RestValues] = Values,
     H1CodesSchema = half1_schema(FirstValue),
-    Bitstring = h1_loop(RestChars, H1CodesSchema, [FirstValue], ?START, 1),
+    % The check digit closes the row of digits to draw: the first one only
+    % picks the parity schema, the rest, check included, become the bars.
+    Bitstring = h1_loop(RestValues ++ [Check], H1CodesSchema, ?START, 1),
     Width = bit_size(Bitstring),
-    Height = ?HEIGHT,
-    {Width, Height, list_to_bitstring(lists:duplicate(Height, Bitstring))}.
+    {Width, 2, <<Bitstring/bits, ?GUARD_ROW/bits>>,
+     #{text => <<Text/bits, (integer_to_binary(Check))/bits>>}}.
 
-h1_loop([Ch | Rest], CodesSchema, Values, BinAcc, I) when I =< 6 ->
-    Value = value(Ch, ?CHARSET),
+h1_loop([V | Rest], CodesSchema, BinAcc, I) when I =< 6 ->
     CodeType = element(I, CodesSchema),
-    Code = translate(Value, CodeType),
-    h1_loop(Rest, CodesSchema, [Value | Values], <<BinAcc/bits, Code:7>>, I + 1);
+    Code = translate(V, CodeType),
+    h1_loop(Rest, CodesSchema, <<BinAcc/bits, Code:7>>, I + 1);
 
-h1_loop(Chars, _CodesSchema, Values, BinAcc, I) when I == 7 ->
-    h2_loop(Chars, Values, <<BinAcc/bits, ?MIDDLE/bits>>).
+h1_loop(Vs, _CodesSchema, BinAcc, 7) ->
+    h2_loop(Vs, <<BinAcc/bits, ?MIDDLE/bits>>).
 
 
-h2_loop([Ch | Rest], Values, BinAcc) ->
-    Value = value(Ch, ?CHARSET),
-    Code = translate(Value, r),
-    h2_loop(Rest, [Value | Values], <<BinAcc/bits, Code:7>>);
+h2_loop([V | Rest], BinAcc) ->
+    Code = translate(V, r),
+    h2_loop(Rest, <<BinAcc/bits, Code:7>>);
 
-h2_loop([] = _Chars, Values, BinAcc) ->
-    CheckSum = calc_check_sum(Values),
-    CheckSumCode = translate(CheckSum, r),
-    add_quiet_zone(<<BinAcc/bits, CheckSumCode:7, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
+h2_loop([], BinAcc) ->
+    add_quiet_zone(<<BinAcc/bits, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
 
 
 -spec calc_check_sum(Values :: list(non_neg_integer())) -> CheckSum :: non_neg_integer().
 calc_check_sum(Values) ->
+    % The weights alternate 1 and 3 so that the last data digit gets a weight
+    % of 3; with twelve data digits the first one therefore gets a weight of 1.
     {_, Sum} = lists:foldl(fun(Value, {Odd, Sum}) ->
                                   {not Odd, Sum + if Odd -> Value * 3; true -> Value end}
-                           end, {true, 0}, Values),
+                           end, {false, 0}, Values),
     (10 - Sum rem 10) rem 10.
 
 

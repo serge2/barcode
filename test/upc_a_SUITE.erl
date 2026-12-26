@@ -51,7 +51,7 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {ReportedWidth, ReportedHeight, Bitmap} = upc_a:encode(Text),
+              {ReportedWidth, ReportedHeight, Bitmap, _} = upc_a:encode(Text),
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width * Height, bit_size(Bitmap))
       end,
@@ -62,7 +62,7 @@ symbol_shape(_Config) ->
 png_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {W, H, Bitmap} = upc_a:encode(Text),
+              {W, H, Bitmap, _} = upc_a:encode(Text),
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),
@@ -84,4 +84,4 @@ incorrect_text(_Config) ->
 
 %% {Text, Width, Height}.
 accepted() ->
-    [{<<"00012345678">>, 115, 30}].
+    [{<<"00012345678">>, 115, 2}].
