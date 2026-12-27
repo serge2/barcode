@@ -4,22 +4,31 @@
          encode/1
         ]).
 
+%% Standard 2 of 5 closed by the modulo 10 check digit of GS1 7.9.  The bars
+%% are those of `std_2_of_5': only they carry information, and the start, the
+%% data and the stop all keep the same ratio of wide to narrow.
+
 -define(CHARSET, "0123456789").
--define(CODE,
+
+%% The five bars of a digit, narrow or wide, followed by a narrow space.
+-define(SCHEMA,
         {
-         2#10101110111010,        % NNWWN   N = 10 W = 1110
-         2#11101010101110,        % WNNNW
-         2#10111010101110,        % NWNNW
-         2#11101110101010,        % WWNNN
-         2#10101110101110,        % NNWNW
-         2#11101011101010,        % WNWNN
-         2#10111011101010,        % NWWNN
-         2#10101011101110,        % NNNWW
-         2#11101010111010,        % WNNWN
-         2#10111010111010         % NWNWN
+         [n,n,w,w,n],             % 0
+         [w,n,n,n,w],             % 1
+         [n,w,n,n,w],             % 2
+         [w,w,n,n,n],             % 3
+         [n,n,w,n,w],             % 4
+         [w,n,w,n,n],             % 5
+         [n,w,w,n,n],             % 6
+         [n,n,n,w,w],             % 7
+         [w,n,n,w,n],             % 8
+         [n,w,n,w,n]              % 9
         }).
--define(START, <<2#11011010:8>>).
--define(STOP,  <<2#11010110:8>>).
+
+%% The start carries three wide-narrow bars, the stop mirrors them; both keep
+%% the spaces narrow, as the symbology asks.
+-define(START_SCHEMA, [w,w,n]).
+-define(STOP_SCHEMA,  [w,n,w]).
 
 %% The quiet zone of the symbology, in modules, on each hand of the bars.
 -define(QUIET_ZONE_SIZE, 10).
@@ -29,38 +38,35 @@
 -spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
   Text :: binary(), Width :: pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+encode(Text) when not is_binary(Text) ->
+    error(incorrect_text);
 encode(Text) ->
     Chars = string:to_graphemes(Text),
+    length(Chars) >= 1 orelse error(incorrect_text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
-    Bitstring = loop(Chars, [], ?START),
+    Values = [value(Ch, ?CHARSET) || Ch <- Chars],
+    Check = check_digit:compute(Values),
+    Bitstring = loop(Values ++ [Check], bars_code(?START_SCHEMA)),
     Width = bit_size(Bitstring),
-    {Width, 1, Bitstring, #{text => text_with_check(Chars)}}.
+    {Width, 1, Bitstring,
+     #{text => <<(list_to_binary(Chars))/bits, (integer_to_binary(Check))/bits>>}}.
 
-loop([Ch | Rest], Values, BinAcc) ->
-    Value = value(Ch, ?CHARSET),
-    Code = translate(Value),
-    loop(Rest, [Value | Values], <<BinAcc/bits, Code:14>>);
+loop([Value | Rest], BinAcc) ->
+    Code = bars_code(translate(Value)),
+    loop(Rest, <<BinAcc/bits, Code/bits>>);
 
-loop([] = _Chars, Values, BinAcc) ->
-    CheckSum = calc_check_sum(Values),
-    CheckSumCode = translate(CheckSum),
-    add_quiet_zone(<<BinAcc/bits, CheckSumCode:14, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
+loop([], BinAcc) ->
+    add_quiet_zone(<<BinAcc/bits, (bars_code(?STOP_SCHEMA))/bits>>, ?QUIET_ZONE_SIZE).
 
-%% The digits the bars carry, repeated for the human readable text: the text
-%% closed by the check digit drawn from them in the order `loop/3' collects
-%% them, the last digit first.
--spec text_with_check(list(char())) -> binary().
-text_with_check(Chars) ->
-    Check = calc_check_sum(lists:reverse([value(C, ?CHARSET) || C <- Chars])),
-    <<(list_to_binary(Chars))/bits, (integer_to_binary(Check))/bits>>.
+%% The bars of a character: every bar is followed by a narrow space, the last
+%% one being the gap to the next character.
+-spec bars_code([n | w]) -> bitstring().
+bars_code(Schema) ->
+    lists:foldl(fun(W, Acc) -> <<Acc/bits, (bar(W))/bits, 0:1>> end, <<>>, Schema).
 
-
--spec calc_check_sum(Values :: list(non_neg_integer())) -> CheckSum :: non_neg_integer().
-calc_check_sum(Values) ->
-    {_, Sum} = lists:foldl(fun(Value, {Odd, Sum}) ->
-                                  {not Odd, Sum + if Odd -> Value * 3; true -> Value end}
-                           end, {true, 0}, Values),
-    (10 - Sum rem 10) rem 10.
+-spec bar(n | w) -> bitstring().
+bar(n) -> <<1:1>>;
+bar(w) -> <<2#111:3>>.
 
 -spec value(Char :: integer(), CharSet :: list(integer())) -> Value :: non_neg_integer().
 value(Char, CharSet) ->
@@ -71,9 +77,9 @@ value(Char, [Ch | Rest], Pos) ->
        true -> value(Char, Rest, Pos + 1)
     end.
 
--spec translate(Value :: non_neg_integer()) -> BitCode :: non_neg_integer().
+-spec translate(Value :: non_neg_integer()) -> [n | w].
 translate(Value) ->
-    element(Value + 1, ?CODE).
+    element(Value + 1, ?SCHEMA).
 
 -spec is_member(Char :: integer(), CharSet :: list(integer())) -> boolean().
 is_member(Char, CharSet) ->

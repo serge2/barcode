@@ -30,14 +30,21 @@
 
 %% The coder answers with one row of modules — the bearer bars at the ends
 %% included — and the text it encoded; the height, the bearer band and the
-%% colors are the business of `itf_14_decor'.
+%% colors are the business of `itf_14_decor'.  The text is a GTIN-14, the
+%% fourteen digits closed by the check digit of GS1 7.9: a number that does
+%% not close is refused, since a carton carrying a wrong check digit is a
+%% carton no reader accepts.
 -spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
   Text :: binary(), Width :: pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+encode(Text) when not is_binary(Text) ->
+    error(incorrect_text);
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     length(Chars) == 14 orelse error(incorrect_text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
+    Values = [value(Ch, ?CHARSET) || Ch <- Chars],
+    check_digit:valid(Values) orelse error({invalid_check_digit, Text}),
     Bitstring = loop(Chars, [], gen_code(?START_SCHEMA)),
     BitstringWithBearerZone = <<-1:?BEARER_ZONE_SIZE, Bitstring/bits, -1:?BEARER_ZONE_SIZE>>,
     Width = bit_size(BitstringWithBearerZone),

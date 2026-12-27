@@ -29,6 +29,8 @@
 -spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
   Text :: binary(), Width :: pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+encode(Text) when not is_binary(Text) ->
+    error(incorrect_text);
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     length(Chars) >= 1 orelse error(incorrect_text),
@@ -51,7 +53,7 @@ loop([Ch1, Ch2 | Rest], Values, BinAcc) ->
 loop([Ch1] = _Chars, Values, BinAcc) ->
     Value1 = value(Ch1, ?CHARSET),
     NewValues = [Value1 | Values],
-    CheckSum = calc_check_sum(NewValues),
+    CheckSum = check_digit:compute(lists:reverse(NewValues)),
     Schema1 = translate(Value1),
     Schema2 = translate(CheckSum),
     CodeBits = gen_code(merge_schemas(Schema1, Schema2)),
@@ -82,16 +84,9 @@ text_with_check(Chars) ->
     Padded = if length(Chars) rem 2 == 1 -> Chars;
                 true -> [$0 | Chars]
              end,
-    Check = calc_check_sum([value(C, ?CHARSET) || C <- lists:reverse(Padded)]),
+    Check = check_digit:compute([value(C, ?CHARSET) || C <- Padded]),
     <<(list_to_binary(Padded))/bits, (integer_to_binary(Check))/bits>>.
 
-
--spec calc_check_sum(Values :: list(non_neg_integer())) -> CheckSum :: non_neg_integer().
-calc_check_sum(Values) ->
-    {_, Sum} = lists:foldl(fun(Value, {Odd, Sum}) ->
-                                  {not Odd, Sum + if Odd -> Value * 3; true -> Value end}
-                           end, {true, 0}, Values),
-    (10 - Sum rem 10) rem 10.
 
 -spec value(Char :: integer(), CharSet :: list(integer())) -> Value :: non_neg_integer().
 value(Char, CharSet) ->

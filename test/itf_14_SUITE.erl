@@ -13,11 +13,13 @@
 
 -export([symbol_shape/1,
          the_row_of_the_symbol/1,
+         the_check_digit_of_the_gtin/1,
          incorrect_text/1]).
 
 -spec all() -> [atom()].
 all() -> [symbol_shape,
           the_row_of_the_symbol,
+          the_check_digit_of_the_gtin,
           incorrect_text].
 
 -spec suite() -> [[]].
@@ -71,11 +73,32 @@ the_row_of_the_symbol(_Config) ->
     ?assertEqual(5, maps:get(bearer_zone, Info)),
     ?assertEqual(165, Width).
 
+%% The text is a GTIN-14, and the fourteenth digit closes it: the modulo 10
+%% of GS1 7.9, weight 3 on the digit next to the check digit.  A number whose
+%% check digit does not close is refused, so that no carton leaves the printer
+%% with a code a reader rejects.
+the_check_digit_of_the_gtin(_Config) ->
+    lists:foreach(
+      fun({Text, Check}) ->
+              {_, _, _, Info} = itf_14:encode(Text),
+              ?assertEqual(Text, maps:get(text, Info)),
+              ?assertEqual(Check, binary:part(Text, 13, 1))
+      end,
+      [{<<"00000000000000">>, <<"0">>},
+       {<<"12345678901231">>, <<"1">>},
+       {<<"98765432109879">>, <<"9">>}]),
+    ?assertException(error, {invalid_check_digit, <<"12345678901230">>},
+                     itf_14:encode(<<"12345678901230">>)),
+    ?assertException(error, {invalid_check_digit, <<"00000000000001">>},
+                     itf_14:encode(<<"00000000000001">>)).
+
 %% A text the symbology does not take is refused: the coder does not quietly
 %% encode something that looks like the code but says something else.  Here
-%% fourteen digits are expected, thirteen were given.
+%% fourteen digits are expected, thirteen were given; a charlist is refused as
+%% well, since the map would carry a list instead of text.
 incorrect_text(_Config) ->
-    ?assertException(error, incorrect_text, itf_14:encode(<<"0000000000000">>)).
+    ?assertException(error, incorrect_text, itf_14:encode(<<"0000000000000">>)),
+    ?assertException(error, incorrect_text, itf_14:encode("12345678901231")).
 
 %%%===================================================================
 %%% The texts of this coder

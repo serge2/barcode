@@ -30,6 +30,8 @@
 -spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
   Text :: binary(), Width :: pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+encode(Text) when not is_binary(Text) ->
+    error(incorrect_text);
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     length(Chars) >= 1 orelse error(incorrect_text),
