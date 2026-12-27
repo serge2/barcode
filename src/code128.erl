@@ -1,13 +1,16 @@
 -module(code128).
 
 -export([
-         encode/1
+         encode/1,
+         encode/2
         ]).
 
 % https://en.wikipedia.org/wiki/Code_128
 -define(CHARSET_A, " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_"++
                 [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]).
--define(CHARSET_B, " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~").
+%% Set B reads the printable ASCII, DEL included: its 96 values are 32..127.
+-define(CHARSET_B, " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"++
+                [127]).
 -define(CHARSET_C, "0123456789").
 -define(VALUE,
         {
@@ -37,12 +40,22 @@
 -define(VALUE_CODE_A, 101).
 %% FNC4 is the symbol that lifts the data character which follows it into the
 %% upper half of Latin-1: the character is read as the code set reads it and
-%% 128 is added to it.  It is named by the value the other code set would have
-%% used at that place, 100 in set A and 101 in set B.
--define(VALUE_FNC4_A, 100).
--define(VALUE_FNC4_B, 101).
+%% 128 is added to it.  It takes the value the switch to the other code set
+%% would have had — the one value of 100 and 101 which the set it is read in
+%% does not already use for a switch: 101 in set A, where 100 is Code B, and
+%% 100 in set B, where 101 is Code A.
+-define(VALUE_FNC4_A, 101).
+-define(VALUE_FNC4_B, 100).
 -define(VALUE_CODE_B, 100).
 -define(VALUE_CODE_C, 99).
+%% Shift moves the single character which follows it into the other code set,
+%% A into B or B into A, and the set of the text stays as it was (4.3.4.1 b).
+-define(VALUE_SHIFT, 98).
+%% FNC1 is the reserved character of the formats: the first character after the
+%% start belongs to GS1, the second one to AIM, and from the third position on
+%% it divides the fields of a message and is reported back as GS (appendix B).
+-define(VALUE_FNC1, 102).
+-define(GS, 29).
 -define(VALUE_START_A, 103).
 -define(VALUE_START_B, 104).
 -define(VALUE_START_C, 105).
@@ -67,20 +80,86 @@
 %% Latin-1 code points, not UTF-8 — because that is the character set the
 %% symbology reaches: the code sets carry the 128 characters of ASCII, and
 %% FNC4 lifts the character which follows it into the upper half of Latin-1.
+%% The whole of that half is reachable, 128..255, as the symbology says (4.1 a)
+%% 2), 4.3.4.2 d) of GOST ISO/IEC 15417-2013): set A lifts 128..223 this way,
+%% set B the 160..255 of appendix F.  So every byte of a binary is a character
+%% of the symbology, and only a text which is not a binary, or an empty one,
+%% is refused — the symbology has no symbol for no characters (4.2 c).
 -spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
   Text :: binary(), Width :: pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
 encode(Text) when not is_binary(Text) ->
     error(incorrect_text);
 encode(Text) ->
-    Chars = binary_to_list(Text),
+    encode(Text, #{}).
+
+%% The settings of the coder.  `format' says which format the message follows
+%% and, with it, which character the symbol carries after the start: `gs1' is
+%% the format of GS1, where FNC1 holds the first position of the message
+%% (appendix B, B.1), `{aim, Indicator}' is the format of AIM Global, where
+%% FNC1 holds the second position and the indicator before it tells the
+%% application apart (B.2).  A message of a format may carry GS between its
+%% fields: the coder puts FNC1 in its place, and the decoder reports FNC1 back
+%% as GS again (B.3).  `quiet_zone_size' is the width of the free band on each
+%% hand, which the symbology gives as ten modules (4.4.2).
+-spec encode(Text, Options) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
+  Text :: binary(), Options :: map(), Width :: pos_integer(),
+  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+encode(Text, _Options) when not is_binary(Text) ->
+    error(incorrect_text);
+encode(Text, Options) ->
+    O = parse_options(Options),
+    {Chars, TextOfSymbol, Modifier} = message(Text, maps:get(format, O)),
+    Chars =/= [] orelse error(incorrect_text),
     Mode = choose_start_mode(Chars),
     Start = start_code(Mode),
     StartValue = start_value(Mode),
     Bitstring = loop(Mode, Chars, [StartValue], Start),
-    Width = bit_size(Bitstring),
-    {Width, 1, Bitstring, #{text => Text}}.
+    Row = add_quiet_zone(Bitstring, maps:get(quiet_zone_size, O)),
+    Width = bit_size(Row),
+    Info = #{text => TextOfSymbol,
+             symbology_identifier => "]C" ++ Modifier},
+    {Width, 1, Row, Info}.
 
+%%% ===================================================================
+%%% The message and its format
+%%% ===================================================================
+%% The characters of the symbol, the text the decoder will report, and the
+%% modifier of the identifier of the symbology (appendix C, table C.1).
+message(Text, none) ->
+    {binary_to_list(Text), Text, "0"};
+message(Text, gs1) ->
+    Fields = split_fields(Text),
+    lists:all(fun(Field) -> Field =/= <<>> end, Fields)
+        andalso Fields =/= []
+        orelse error({invalid_message, empty_field}),
+    {[fnc1 | join_fields(Fields)], Text, "1"};
+message(Text, {aim, Indicator}) ->
+    is_indicator(Indicator) orelse error({invalid_indicator, Indicator}),
+    {binary_to_list(Indicator) ++ [fnc1 | binary_to_list(Text)],
+     <<Indicator/binary, Text/binary>>, "2"}.
+
+%% The fields of a message of a format, divided by GS.
+split_fields(Text) -> binary:split(Text, <<?GS>>, [global]).
+
+%% Between the fields stands FNC1, which is what the symbology says of the
+%% third and the following positions of the message (B.3).
+join_fields([Field]) -> binary_to_list(Field);
+join_fields([Field | Rest]) -> binary_to_list(Field) ++ [fnc1 | join_fields(Rest)].
+
+%% B.2 names the characters the indicator may be made of: two digits, which
+%% set C carries as one symbol, or one letter of either register.
+is_indicator(<<C1, C2>>) when C1 >= $0, C1 =< $9, C2 >= $0, C2 =< $9 -> true;
+is_indicator(<<C>>) when C >= $A, C =< $Z -> true;
+is_indicator(<<C>>) when C >= $a, C =< $z -> true;
+is_indicator(_Indicator) -> false.
+
+
+%% FNC1 of the format: the character of the reserved position and the
+%% separator of the fields, whichever of them it is here.
+loop(Mode, [fnc1 | Rest], Values, BinAcc) ->
+    Fnc1 = translate(?VALUE_FNC1),
+    loop(Mode, Rest, [?VALUE_FNC1 | Values], <<BinAcc/bits, Fnc1:11>>);
 
 loop(Mode, [Ch | Rest] = Chars, Values, BinAcc) when Mode == ?MODE_A; Mode == ?MODE_B->
     case is_mode_c_optimal(Chars) of
@@ -120,13 +199,22 @@ loop(?MODE_C, [_] = Chars, Values, BinAcc) ->
 loop(_, [], Values, BinAcc) ->
     CheckSum = calc_check_sum(lists:reverse(Values)),
     CheckSumCode = translate(CheckSum),
-    add_quiet_zone(<<BinAcc/bits, CheckSumCode:11, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
+    <<BinAcc/bits, CheckSumCode:11, ?STOP/bits>>.
 
 
 
 %% The code set the symbol starts in.  A text opening on a character of the
-%% upper half of Latin-1 opens in the set that reaches it: set B for the
-%% printable half from 160 up, set A for the controls between 128 and 159.
+%% upper half of Latin-1 opens in the set which reaches it: set B reads the
+%% 160..255 of appendix F, set A the controls 128..159, which set B does not
+%% read at all.  Of the two remaining rules of appendix E, 1 a) and b) give set
+%% C to a text of two digits or to one opening on four digits or more; of the
+%% two sets left, the one which reads more of the leading characters is taken,
+%% set B at an equal number, since it reads the printable characters the text
+%% is usually made of.
+%% The indicator of the AIM format stands before FNC1 and is two digits, which
+%% set C carries as one symbol, or one letter, which it does not.
+choose_start_mode([C1, C2, fnc1 | _]) when C1 >= $0, C1 =< $9, C2 >= $0, C2 =< $9 ->
+    ?MODE_C;
 choose_start_mode([Ch | _]) when Ch >= 160 -> ?MODE_B;
 choose_start_mode([Ch | _]) when Ch >= 128 -> ?MODE_A;
 choose_start_mode(Chars) ->
@@ -134,46 +222,84 @@ choose_start_mode(Chars) ->
     DigitsNum = calc_chars(Chars, ?CHARSET_C),
     if DigitsNum == 2 andalso Length == 2 -> ?MODE_C;
        DigitsNum >= 4 -> ?MODE_C;
-       true ->
-          ModACharsNum = calc_chars(Chars, ?CHARSET_A),
-          ModBCharsNum = calc_chars(Chars, ?CHARSET_B),
-          if ModBCharsNum >= ModACharsNum -> ?MODE_B; true -> ?MODE_A end
+       true -> pick_mode(Chars)
     end.
 
-
-choose_next_mode(?MODE_A, _Chars) -> ?MODE_B;
-choose_next_mode(?MODE_B, _Chars) -> ?MODE_A;
-choose_next_mode(?MODE_C, Chars) ->
+%% The set to read a text with, once set C is out of the question.
+pick_mode(Chars) ->
     ModACharsNum = calc_chars(Chars, ?CHARSET_A),
     ModBCharsNum = calc_chars(Chars, ?CHARSET_B),
     if ModBCharsNum >= ModACharsNum -> ?MODE_B; true -> ?MODE_A end.
 
 
+choose_next_mode(?MODE_A, _Chars) -> ?MODE_B;
+choose_next_mode(?MODE_B, _Chars) -> ?MODE_A;
+choose_next_mode(?MODE_C, Chars) -> pick_mode(Chars).
+
+
 %% The pair of symbols which lifts a character into the upper half of Latin-1:
-%% FNC4 and the data character the code set reads 128 lower.  Set A reaches
-%% 128..223 this way, set B the printable 160..255; a character outside the
-%% reach of the current set is left to the other one.
+%% FNC4 and the data character the current code set reads 128 lower.  The
+%% value of that character is the place it has in the table of the set, so a
+%% set which does not read it at all answers with `error' and the character is
+%% left to the other one: set A reads the 128..223 this way, set B the whole
+%% 160..255 of appendix F.
 -spec high_value(non_neg_integer(), pos_integer()) ->
         {ok, pos_integer(), non_neg_integer()} | error.
-high_value(Ch, ?MODE_A) when Ch >= 128, Ch =< 223 ->
-    {ok, ?VALUE_FNC4_A, Ch - 128};
-high_value(Ch, ?MODE_B) when Ch >= 160, Ch =< 255 ->
-    {ok, ?VALUE_FNC4_B, Ch - 160};
+high_value(Ch, Mode) when Ch >= 128, Ch =< 255 ->
+    case value(Ch - 128, mode_charset(Mode)) of
+        {ok, Value} -> {ok, fnc4_value(Mode), Value};
+        error -> error
+    end;
 high_value(_Ch, _Mode) ->
     error.
 
-%% The symbol which moves the rest of the text to another code set.
+fnc4_value(?MODE_A) -> ?VALUE_FNC4_A;
+fnc4_value(?MODE_B) -> ?VALUE_FNC4_B.
+
+%% The symbol which moves the text to another code set: either the switch of
+%% the set, which stands for the rest of the text, or Shift, which moves the
+%% single character after it and leaves the set the text was in (4.3.4.1 b).
+%% Shift is the cheaper of the two when the character following the moved one
+%% is read by the set the text stays in — the switch would have to be paid
+%% back, which is what the rules of appendix E, 4 a) and 5 a), count.
+switch_mode(Mode, [Ch | Rest] = Chars, Values, BinAcc) when Mode == ?MODE_A;
+                                                            Mode == ?MODE_B ->
+    NextMode = choose_next_mode(Mode, Chars),
+    case {value(Ch, mode_charset(NextMode)), stays_in(Mode, Rest)} of
+        {{ok, Value}, true} ->
+            Shift = translate(?VALUE_SHIFT),
+            loop(Mode, Rest, [Value, ?VALUE_SHIFT | Values],
+                 <<BinAcc/bits, Shift:11, (translate(Value)):11>>);
+        _ ->
+            CodeSet = code_set(NextMode),
+            Value = code_set_value(NextMode),
+            loop(NextMode, Chars, [Value | Values], <<BinAcc/bits, CodeSet/bits>>)
+    end;
+
 switch_mode(Mode, Chars, Values, BinAcc) ->
     NextMode = choose_next_mode(Mode, Chars),
     CodeSet = code_set(NextMode),
     Value = code_set_value(NextMode),
     loop(NextMode, Chars, [Value | Values], <<BinAcc/bits, CodeSet/bits>>).
 
+%% Whether the rest of the text is read by the set the text is in: its first
+%% character, taken as it is or lifted by FNC4.
+stays_in(_Mode, []) -> false;
+stays_in(Mode, [Ch | _]) ->
+    value(Ch, mode_charset(Mode)) =/= error orelse high_value(Ch, Mode) =/= error.
+
 -spec is_mode_c_optimal(Chars :: list(integer())) -> boolean().
+%% A run of digits is worth set C from four of them on, as the rules of
+%% appendix E of the symbology say: an even run is opened by the switch to set
+%% C standing before its first digit, an odd run by the switch standing after
+%% the first digit, that digit being read by the set the text is in.  The odd
+%% run needs no special step here: the first digit is left to the current set,
+%% and the run which follows it is even and is caught on the next turn.
 is_mode_c_optimal(Chars) ->
-    Length = length(Chars),
-    DigitsNum = calc_chars(Chars, ?CHARSET_C),
-    (DigitsNum >= 6) orelse (DigitsNum >= 4 andalso DigitsNum == Length).
+    case calc_chars(Chars, ?CHARSET_C) of
+        N when N >= 4, N rem 2 == 0 -> true;
+        _ -> false
+    end.
 
 
 calc_chars(Chars, CharSet) ->
@@ -232,6 +358,24 @@ translate(Value) ->
 -spec is_member(Char :: integer(), CharSet :: list(integer())) -> boolean().
 is_member(Char, CharSet) ->
     lists:member(Char, CharSet).
+
+options() ->
+    #{format => none, quiet_zone_size => ?QUIET_ZONE_SIZE}.
+
+parse_options(Options) ->
+    maps:fold(fun check_option/3, options(), Options).
+
+check_option(format, none, Acc) ->
+    Acc#{format => none};
+check_option(format, gs1, Acc) ->
+    Acc#{format => gs1};
+check_option(format, {aim, Indicator}, Acc) when is_binary(Indicator) ->
+    Acc#{format => {aim, Indicator}};
+check_option(quiet_zone_size, Size, Acc) when is_integer(Size), Size >= 0 ->
+    Acc#{quiet_zone_size => Size};
+check_option(Option, _Value, _Acc) ->
+    error({invalid_option, Option}).
+
 
 -spec add_quiet_zone(bitstring(), non_neg_integer()) -> bitstring().
 add_quiet_zone(BarCodeData, QuietZoneSize) ->

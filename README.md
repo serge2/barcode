@@ -15,7 +15,7 @@ and can be set by you explicitly.
 
 | code            | what it accepts                        |
 |-----------------|----------------------------------------|
-| `code128`       | any Latin-1 text, control chars included |
+| `code128`       | ASCII text, controls included, plus the upper half of Latin-1 128..255 |
 | `upc_a`         | 11 digits, the check digit is added    |
 | `ean13`         | 12 digits, the check digit is added    |
 | `ean8`          | 7 digits, the check digit is added     |
@@ -892,9 +892,18 @@ text made only of them leaves the bars alone.  The height of the text follows
 the band its glyphs cover, so a `p` or a comma grows the line downward and
 nothing else.
 
+The coder also picks the code set on its own, and a run of digits is taken by
+set C, which carries two of them in one character: four digits in a row or more
+open set C, the switch standing before the first digit of an even run and after
+the first digit of an odd one, as the rules of minimization of the symbology
+say.  A character which only the other set of the two reads, with the text of
+this set on both sides of it, is moved by Shift instead of a switch of the set,
+which would have to be paid back.  The text below the bars is the text itself,
+never the switches.
+
 ```erlang
 1> Symbol = code128:encode(<<"Order 12345">>).
-{176,1,<<0,52,...>>,#{text => <<"Order 12345">>}}
+{165,1,<<0,52,...>>,#{text => <<"Order 12345">>}}
 2> {W, H, Samples} = code128_decor:paint(Symbol, #{scale => 4, hri => true}).
 3> png:save_rgb("code128.png", W, H, Samples).
 ok
@@ -906,11 +915,14 @@ ok
 
 The text of a code 128 is read as ISO/IEC 8859-1, one byte per character, which
 is what the symbology reaches: its code sets carry the 128 characters of ASCII,
-and the extension symbol FNC4 lifts the character which follows it into the
-upper half of Latin-1.  The coder inserts that symbol itself, one per character
-above 127, and chooses the code set which reaches the character — set B for the
-printable 160..255, set A for the controls between 128 and 159.  The face of the
-decorator draws those characters as well.
+DEL included, and the extension symbol FNC4 lifts the character which follows it
+into the upper half of Latin-1 — the whole of it, 128..255.  The coder inserts
+that symbol itself, one per character above 127, and chooses the code set which
+reaches the character: set B reads the 160..255 of it, set A the 128..223.  Only
+a text which is not a binary, or an empty one, has no symbol of its own; the
+coder answers with `incorrect_text` for those.  The face of the decorator draws
+the characters of the upper half as well; the controls 128..159 have no glyph
+and are left out of the text below the bars.
 
 ```erlang
 1> code128:encode(<<"Preis: 12,95 ", 252>>).
@@ -920,6 +932,23 @@ decorator draws those characters as well.
 | a code 128 of Latin-1 text |
 |----------------------------|
 | ![latin-1](docs/code128_decor_latin1.png) |
+
+The second argument says which format the message follows.  `gs1' is the format
+of GS1, where the reserved character FNC1 takes the first position of the
+message; `{aim, Indicator}' is the format of AIM Global, where FNC1 takes the
+second one and the indicator before it — two digits or one letter — names the
+application.  A message of a format may carry GS, byte 29, between its fields:
+the coder puts FNC1 in its place, and the text the map reports keeps the GS,
+which is what a decoder gives back for that character.  The map also carries the
+identifier of the symbology, `]C0', `]C1' or `]C2', whose modifier tells the
+three apart.  `quiet_zone_size' is the width of the free band on each hand, ten
+modules by default.
+
+```erlang
+1> code128:encode(<<"010950600013476", 29, "21ABC123">>, #{format => gs1}).
+{264,1,<<0,52,...>>,#{text => <<"010950600013476", 29, "21ABC123">>,
+                      symbology_identifier => "]C1"}}
+```
 
 ## The ECI numbers
 

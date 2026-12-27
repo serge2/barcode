@@ -15,13 +15,23 @@
 -export([symbol_shape/1,
          the_text_of_the_symbol/1,
          incorrect_text/1,
-         the_latin_1_of_the_symbol/1]).
+         the_latin_1_of_the_symbol/1,
+         the_high_characters_are_lifted_by_fnc4/1,
+         the_digits_are_taken_by_set_c/1,
+         the_single_character_is_moved_by_shift/1,
+         the_format_of_the_symbol/1,
+         the_format_refuses/1]).
 
 -spec all() -> [atom()].
 all() -> [symbol_shape,
           the_text_of_the_symbol,
           incorrect_text,
-          the_latin_1_of_the_symbol].
+          the_latin_1_of_the_symbol,
+          the_high_characters_are_lifted_by_fnc4,
+          the_digits_are_taken_by_set_c,
+          the_single_character_is_moved_by_shift,
+          the_format_of_the_symbol,
+          the_format_refuses].
 
 -spec suite() -> [[]].
 suite() -> [].
@@ -71,11 +81,21 @@ the_text_of_the_symbol(_Config) ->
       end,
       accepted()).
 
-%% The only text the coder refuses is one it cannot read at all: a charlist,
-%% since the map would carry a list instead of text.  Every byte of Latin-1 is
-%% a character of the symbology, the upper half through FNC4.
+%% The coder refuses a text it cannot read at all — a charlist, since the map
+%% would carry a list instead of text — and an empty one, the symbology having
+%% no symbol for a text of no characters (4.2 c).  Nothing else is refused: the
+%% symbology carries the 128 characters of ASCII and, through FNC4, the whole
+%% upper half of Latin-1, 128..255 (4.1 a) 2), 4.3.4.2 d), appendix F), so
+%% every byte of a binary is a character of it.
 incorrect_text(_Config) ->
-    ?assertException(error, incorrect_text, code128:encode("Hello, world!")).
+    ?assertException(error, incorrect_text, code128:encode("Hello, world!")),
+    ?assertException(error, incorrect_text, code128:encode(<<>>)),
+    lists:foreach(
+      fun(Byte) ->
+              {_, _, _, Info} = code128:encode(<<Byte>>),
+              ?assertEqual(<<Byte>>, maps:get(text, Info))
+      end,
+      lists:seq(0, 255)).
 
 %% The upper half of Latin-1 is reached with FNC4, which costs one symbol per
 %% character: the width of a symbol of high characters grows by the eleven
@@ -97,13 +117,132 @@ the_latin_1_of_the_symbol(_Config) ->
     {HighWidth, _, _, _} = code128:encode(<<196,214,220>>),
     ?assertEqual(AsciiWidth + 3 * 11, HighWidth).
 
+%% The pair of symbols which lifts a character into the upper half of Latin-1,
+%% read straight off the bars.  The patterns are the ones the table of the
+%% symbology gives: value 104 is Start Code B, 100 in set B is FNC4 — the value
+%% 101 there would be the switch to set A, and the symbol of that switch,
+%% 11101011110, must not appear — 36 is the character the set reads 128 lower,
+%% and 70 is the check character the weighted sum gives, FNC4 counting as the
+%% first symbol, like any other one.
+the_high_characters_are_lifted_by_fnc4(_Config) ->
+    {_, _, Bitmap, _} = code128:encode(<<196>>),
+    ?assertEqual(<<0:10, 2#11010010000:11, 2#10111101110:11, 2#10110001000:11,
+                   2#10110000100:11, 2#1100011101011:13, 0:10>>,
+                 Bitmap).
+
+%% The rules of minimization of the symbology (appendix E): a run of four
+%% digits or more is taken by set C, which carries two digits in one character.
+%% The widths are the ones the symbology gives — a start, the characters of the
+%% text with the switches, the check character and a stop of thirteen modules,
+%% with the quiet zone of ten on each hand — so a change of the rules of the
+%% coder shows up here as a failure.
+the_digits_are_taken_by_set_c(_Config) ->
+    lists:foreach(
+      fun({Text, Characters}) ->
+              {ReportedWidth, 1, Bitmap, _} = code128:encode(Text),
+              ?assertEqual(11 * Characters + 13 + 20, ReportedWidth),
+              ?assertEqual(ReportedWidth, bit_size(Bitmap))
+      end,
+      [{<<"123456">>, 5},        % Start C and three pairs, no switch at all
+       {<<"12345">>, 6},         % an odd run: Start C, then a switch before the last digit
+       {<<"abc1234def">>, 12},   % Code C before the run, Code B after it
+       {<<"abc12345def">>, 13},  % the first digit stays in set B, Code C follows it
+       {<<"Order 12345">>, 12}]),% the run closes the text, nothing switches back
+    %% three digits are not worth the switch into set C and the one out of it
+    {Width, _, _, _} = code128:encode(<<"abc123def">>),
+    ?assertEqual(11 * 11 + 13 + 20, Width).
+
+%% The patterns of Shift, of the switch to set A and of the switch to set B,
+%% as the table of the symbology gives them.
+%% The pattern of FNC1, value 102, and of Start C, value 105.
+-define(FNC1, 2#11110101110).
+-define(START_C, 2#11010011100).
+-define(SHIFT, 2#11110100010).
+-define(CODE_A, 2#11101011110).
+-define(CODE_B, 2#10111101110).
+
+%% The rules of minimization of the symbology, appendix E, 4 a) and 5 a): a
+%% character which only the other set reads, surrounded by characters of this
+%% one, is moved by Shift — the symbol of value 98, 11110100010 — and the
+%% switch of the set, 11101011110 for set A, is not paid for.  Two such
+%% characters in a row are more than Shift moves, and there the set does
+%% switch.
+the_single_character_is_moved_by_shift(_Config) ->
+    lists:foreach(
+      fun({Text, Characters, Shift, Switch, Back}) ->
+              {ReportedWidth, _, Bitmap, _} = code128:encode(Text),
+              ?assertEqual(11 * Characters + 13 + 20, ReportedWidth),
+              ?assertEqual(Shift, carries(Bitmap, ?SHIFT)),
+              ?assertEqual(Switch, carries(Bitmap, ?CODE_A)),
+              ?assertEqual(Back, carries(Bitmap, ?CODE_B))
+      end,
+      [{<<"abc", 1, "def">>, 10, true, false, false},
+       {<<"abc", 1, 2, "def">>, 12, false, true, true},
+       %% the text opens in set A, the switch to set B stands in the middle,
+       %% and Shift carries the single control character back to set A
+       {<<"ABC", 1, "abc", 2, "ABC">>, 15, true, false, true}]).
+
+%% The formats of appendix B: the first position after the start is reserved
+%% for GS1, the second one for AIM, and the GS between the fields of a message
+%% of a format stands in the symbol as FNC1, the symbol of value 102.  The
+%% identifier of the symbology of appendix C tells the two apart by its
+%% modifier, and the text of the symbol keeps the GS, which is what a decoder
+%% reports for that FNC1 (B.3).
+the_format_of_the_symbol(_Config) ->
+    {Width, _, Bitmap, Info} =
+        code128:encode(<<"010950600013476", 29, "21ABC123">>, #{format => gs1}),
+    ?assertEqual(11 * 21 + 13 + 20, Width),
+    ?assertEqual("]C1", maps:get(symbology_identifier, Info)),
+    ?assertEqual(<<"010950600013476", 29, "21ABC123">>, maps:get(text, Info)),
+    ?assert(carries(Bitmap, ?FNC1)),
+    %% the indicator of AIM stands before FNC1, and two digits of it are one
+    %% symbol of set C, which the symbol therefore starts in
+    {AimWidth, _, AimBitmap, AimInfo} = code128:encode(<<"serial">>, #{format => {aim, <<"42">>}}),
+    ?assertEqual(11 * 11 + 13 + 20, AimWidth),
+    ?assertEqual("]C2", maps:get(symbology_identifier, AimInfo)),
+    ?assertEqual(<<"42serial">>, maps:get(text, AimInfo)),
+    ?assert(carries(AimBitmap, ?START_C)),
+    ?assert(carries(AimBitmap, ?FNC1)),
+    %% the free band is a setting, the symbology only gives its minimum
+    {QuietWidth, _, _, _} = code128:encode(<<"Hello">>, #{quiet_zone_size => 4}),
+    ?assertEqual(11 * 7 + 13 + 8, QuietWidth).
+
+%% A format has no empty field, and its indicator is what B.2 names: two
+%% digits or one letter.
+the_format_refuses(_Config) ->
+    ?assertException(error, {invalid_message, empty_field},
+                     code128:encode(<<>>, #{format => gs1})),
+    ?assertException(error, {invalid_message, empty_field},
+                     code128:encode(<<29, "010950600013476">>, #{format => gs1})),
+    ?assertException(error, {invalid_indicator, <<"!">>},
+                     code128:encode(<<"x">>, #{format => {aim, <<"!">>}})),
+    ?assertException(error, {invalid_indicator, <<"423">>},
+                     code128:encode(<<"x">>, #{format => {aim, <<"423">>}})),
+    ?assertException(error, {invalid_option, size},
+                     code128:encode(<<"x">>, #{size => 1})).
+
+%% Whether a symbol of the given value stands among the symbols of the row:
+%% the row is cut into the symbols of eleven modules it is made of, the quiet
+%% zones and the stop being left out, and a value is looked for among them.
+carries(Bitmap, Value) -> lists:member(Value, symbols(Bitmap)).
+
+symbols(Bitmap) ->
+    Bits = lists:nthtail(10, [X || <<X:1>> <= Bitmap]),
+    split(lists:sublist(Bits, length(Bits) - 13 - 10)).
+
+split([]) -> [];
+split(Bits) -> {Eleven, Rest} = lists:split(11, Bits),
+               [value_of(Eleven) | split(Rest)].
+
+value_of(Bits) -> lists:foldl(fun(Bit, Acc) -> Acc * 2 + Bit end, 0, Bits).
+
 %%%===================================================================
 %%% The texts of this coder
 %%%===================================================================
-
-%% {Text, Width}.
+%% {Text, Width}.  DEL of 127 belongs to set B, which the coder opens for it.
 accepted() ->
-    [{<<"Hello, world!">>, 198}].
+    [{<<"Hello, world!">>, 198},
+     {<<127>>, 11 * (1 + 1 + 1) + 13 + 20}].
 
 %% Texts of the upper half of Latin-1 and their widths: a start, the FNC4 and
 %% the character of every letter, the check character and a stop of eleven
@@ -112,4 +251,13 @@ accepted() ->
 latin_1() ->
     [{<<196,214,220>>, 11 * (1 + 6 + 1) + 13 + 20},
      {<<"Preis: 12,95 ", 252>>, 11 * (1 + 15 + 1) + 13 + 20},
-     {<<160,161,162,163,164,165>>, 11 * (1 + 12 + 1) + 13 + 20}].
+     {<<160,161,162,163,164,165>>, 11 * (1 + 12 + 1) + 13 + 20},
+     %% the characters 128..223, which set A reaches too: the coder opens
+     %% there and does not pay for a switch of the set
+     {<<128,159>>, 11 * (1 + 4 + 1) + 13 + 20},
+     %% the last character of the half, ÿ of 255, lifted by FNC4 to the value
+     %% of DEL in set B — the half ends at 255, not at 254
+     {<<255>>, 11 * (1 + 2 + 1) + 13 + 20},
+     %% the lower case letters of the upper half, 224..255, which only set B
+     %% reads: the coder opens there and stays there
+     {<<224,255>>, 11 * (1 + 4 + 1) + 13 + 20}].
