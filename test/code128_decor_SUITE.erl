@@ -14,12 +14,14 @@
          the_bars_are_the_symbol/1,
          the_digits_stand_under_the_bars/1,
          the_text_is_never_taller_than_the_bars/1,
+         the_settings_of_a_symbol_it_has_not_are_refused/1,
          a_text_of_letters_is_drawn/1,
          a_text_of_control_characters_leaves_the_bars_alone/1]).
 
 -spec all() -> [atom()].
 all() -> [picture_size,
           the_text_is_never_taller_than_the_bars,
+          the_settings_of_a_symbol_it_has_not_are_refused,
           the_bars_are_the_symbol,
           the_digits_stand_under_the_bars,
           a_text_of_letters_is_drawn,
@@ -112,6 +114,23 @@ the_text_is_never_taller_than_the_bars(_Config) ->
         {_, WithText, _} = paint(Text, #{scale => Scale, bar_height => 20, hri => true}),
         ?assert(WithText - Plain =< BarHeight div 2 + Scale)
     end, [<<"A">>, <<128, 159, 160, 255>>, <<"0123456789">>]).
+
+%% A setting which asks for something the symbol does not have is refused, not
+%% quietly painted over: the bearer bands belong to a symbol with a bearer
+%% zone, and the bars are the dark of the picture, never its light.
+the_settings_of_a_symbol_it_has_not_are_refused(_Config) ->
+    ?assertException(error, {invalid_option, bearer, 3},
+                     paint(<<"12345">>, #{bearer => 3})),
+    ?assertException(error, {invalid_option, contrast, _},
+                     paint(<<"12345">>, #{foreground => {255, 255, 255},
+                                          background => {0, 0, 0}})),
+    ?assertException(error, {invalid_option, contrast, _},
+                     paint(<<"12345">>, #{foreground => {128, 128, 128},
+                                          background => {128, 128, 128}})),
+    %% a dark gray on a light one is a symbol
+    {_W, _H, Samples} = paint(<<"12345">>, #{foreground => {60, 60, 60},
+                                             background => {200, 200, 200}}),
+    ?assert(lists:member(60, binary_to_list(Samples))).
 
 a_text_of_control_characters_leaves_the_bars_alone(_Config) ->
     Scale = 4,

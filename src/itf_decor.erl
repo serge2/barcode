@@ -39,7 +39,8 @@
 -spec paint({pos_integer(), pos_integer(), bitstring(), map()}, map()) ->
         {pos_integer(), pos_integer(), binary()} | no_return().
 paint({Width, 1, Bitmap, Info}, Options) ->
-    O = parse_options(Options),
+    O = check_colors(parse_options(Options)),
+    check_bearer(O, Info),
     Scale = maps:get(scale, O),
     BarHeight = maps:get(bar_height, O) * Scale,
     Foreground = maps:get(foreground, O),
@@ -101,6 +102,36 @@ check_option(foreground, Value, Acc) ->
     check_color(foreground, Value, Acc);
 check_option(Name, Value, _Acc) ->
     error({invalid_option, Name, Value}).
+
+%% The bars are the dark of the picture and the background its light, as the
+%% symbology asks for; a picture where the bars are the lighter of the two is
+%% not a symbol, however well the row of modules is scaled.
+check_colors(#{foreground := Foreground, background := Background} = O) ->
+    case shade(Foreground) < shade(Background) of
+        true ->
+            O;
+        false ->
+            error({invalid_option, contrast, #{foreground => Foreground,
+                                               background => Background}})
+    end.
+
+%% How dark a color is, on the scale the lightness of a picture is usually
+%% weighed on.
+shade({R, G, B}) ->
+    (2990 * R + 5870 * G + 1140 * B) div 10000.
+
+%% The horizontal bands belong to a symbol which has a bearer zone; a caller
+%% may name their thickness for such a symbol, but not ask for bands around a
+%% symbol which has none.
+check_bearer(O, Info) ->
+    case maps:get(bearer, O) of
+        auto ->
+            ok;
+        _ ->
+            maps:get(bearer_zone, Info, 0) =/= 0
+                orelse error({invalid_option, bearer, maps:get(bearer, O)})
+    end.
+
 
 -spec check_color(atom(), term(), map()) -> map().
 check_color(Name, Value, Acc) when is_tuple(Value), tuple_size(Value) == 3 ->

@@ -882,7 +882,9 @@ from the row of the coder and keep their own width.
 bars spell; the check character closes the bars and is not part of that text.
 `code128_decor` hands the row to the same engine the 2 of 5 decorators use,
 `itf_decor`, with the same settings and the same defaults — except `bearer`,
-which a code 128 never asks for.
+which a code 128 refuses: the bands belong to a symbol with a bearer zone, and
+a code 128 has none.  The bars are the dark of the picture, so a foreground
+lighter than the background is refused too.
 
 The human readable text of a code 128 is its text, letters included, and the
 OCR-B face of the engine carries the printable characters of Latin-1 — the
@@ -952,7 +954,7 @@ for a byte of 128 and above.  A message of the AIM format stays a plain code
 128 and reaches the whole of Latin-1 as any other one.  The map also carries the
 identifier of the symbology, `]C0', `]C1' or `]C2', whose modifier tells the
 three apart.  `quiet_zone_size' is the width of the free band on each hand, ten
-modules by default.
+modules by default and never less, which is what the symbology asks for.
 
 ```erlang
 1> code128:encode(<<"010950600013476", 29, "21ABC123">>, #{format => gs1}).

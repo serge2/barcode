@@ -431,7 +431,9 @@ check_option(format, gs1, Acc) ->
     Acc#{format => gs1};
 check_option(format, {aim, Indicator}, Acc) when is_binary(Indicator) ->
     Acc#{format => {aim, Indicator}};
-check_option(quiet_zone_size, Size, Acc) when is_integer(Size), Size >= 0 ->
+%% The free band on each hand is a setting, but the symbology gives its least
+%% width: ten modules of the narrowest bar (4.4.2).
+check_option(quiet_zone_size, Size, Acc) when is_integer(Size), Size >= ?QUIET_ZONE_SIZE ->
     Acc#{quiet_zone_size => Size};
 check_option(Option, _Value, _Acc) ->
     error({invalid_option, Option}).

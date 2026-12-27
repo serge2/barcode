@@ -229,8 +229,8 @@ the_format_of_the_symbol(_Config) ->
     %% 128 and reaches the whole of Latin-1
     ?assertMatch({_, 1, _, _}, code128:encode(<<"serial ", 228>>, #{format => {aim, <<"42">>}})),
     %% the free band is a setting, the symbology only gives its minimum
-    {QuietWidth, _, _, _} = code128:encode(<<"Hello">>, #{quiet_zone_size => 4}),
-    ?assertEqual(11 * 7 + 13 + 8, QuietWidth).
+    {QuietWidth, _, _, _} = code128:encode(<<"Hello">>, #{quiet_zone_size => 12}),
+    ?assertEqual(11 * 7 + 13 + 24, QuietWidth).
 
 %% A format has no empty field, and its indicator is what B.2 names: two
 %% digits or one letter.
@@ -245,6 +245,8 @@ the_format_refuses(_Config) ->
                      code128:encode(<<"x">>, #{format => {aim, <<"!">>}})),
     ?assertException(error, {invalid_indicator, <<"423">>},
                      code128:encode(<<"x">>, #{format => {aim, <<"423">>}})),
+    ?assertException(error, {invalid_option, quiet_zone_size},
+                     code128:encode(<<"x">>, #{quiet_zone_size => 4})),
     ?assertException(error, {invalid_option, size},
                      code128:encode(<<"x">>, #{size => 1})).
 
