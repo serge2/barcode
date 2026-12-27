@@ -821,6 +821,22 @@ says everything, and the map carries the digits the bars spell, the check
 digit of the `crc` coders included.  `itf_14` adds the thickness of its
 bearer bars to the map; the two vertical bars are already modules of the row.
 
+Three rules the coders keep.  A text is a binary of digits, at least one of
+them; a charlist is refused, since the map would carry a list instead of
+text.  An interleaved symbol needs an even number of digits, so an odd text
+is padded with a leading `0`, and the `crc` coders draw their check digit
+from the digits as they were given, before the padding: `<<"1">>` becomes
+`17`, `<<"12">>` becomes `0123`.  `itf_14` takes a GTIN-14 and checks its
+last digit, the modulo 10 of GS1 7.9 that closes an EAN or a UPC as well; a
+number that does not close answers with `{invalid_check_digit, Text}`.  The
+same arithmetic lives in `check_digit`, and `check_digit:compute/1` gives the
+digit a number is missing.
+
+Both members of the family keep one ratio of wide to narrow through the whole
+symbol — a narrow element is one module, a wide one three, the start and the
+stop included.  A reader calibrates the two widths over the whole row, so a
+symbol that mixes a 2:1 start with 3:1 data is unreadable.
+
 Each coder has its decorator, and all five hand the work to one engine,
 `itf_decor`: it scales the row, writes the digits under the bars in the same
 OCR-B face as the EAN decorators, and for a symbol that asks for it closes
@@ -843,9 +859,16 @@ ok
 |--------------|-------------------------------------|-----------------|
 | `scale`      | pixels per module                   | 4               |
 | `bar_height` | the body of the bars, in modules    | 30              |
+| `bearer`     | modules in the horizontal bands, or `auto` | `auto`   |
 | `background` | `{R, G, B}`                         | `{255,255,255}` |
 | `foreground` | `{R, G, B}`                         | `{0, 0, 0}`     |
 | `hri`        | the digits under the bars           | false           |
+
+`bearer` names the thickness of the two horizontal bands, the frame GS1
+5.3.2.4 asks for: 4.83 millimetre for a printing plate, at least twice the
+narrow bar where there is no plate.  `auto` takes the thickness from the map
+of the symbol, which is five modules for an ITF-14.  The vertical bars come
+from the row of the coder and keep their own width.
 
 | the standard 2 of 5 | the interleaved 2 of 5 | the ITF-14 with its bearer bars |
 |---------------------|------------------------|---------------------------------|

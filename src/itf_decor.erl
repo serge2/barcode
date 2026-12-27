@@ -15,10 +15,15 @@
 %% with, and the engine adds the horizontal band above the body and the one
 %% below it.  The frame closes the body off, and the digits of the text stand
 %% under the lower band, spread across the room between the vertical bars.
+%% GS1 5.3.2.4 asks the frame to surround the symbol together with its quiet
+%% zones, and leaves at least 1.02 millimetre between the lower band and the
+%% human readable characters — that is the gap of one module the engine keeps.
 %%
 %% The settings are:
 %% the scale             - pixels per module
 %% the bar_height        - the body of the bars, in modules
+%% the bearer            - the thickness of the horizontal bands, in modules,
+%%                         or `auto' to take it from the map of the symbol
 %% the background        - the color of a light module
 %% the foreground        - the color of a dark module and of the text
 %% the hri               - whether to write the encoded digits under the bars
@@ -37,10 +42,11 @@ paint({Width, 1, Bitmap, Info}, Options) ->
     Foreground = maps:get(foreground, O),
     Background = maps:get(background, O),
     ImageWidth = Width * Scale,
-    BearerModules = maps:get(bearer_zone, Info, 0),
+    BearerModules = bearer_modules(maps:get(bearer, O), Info),
     Bearer = BearerModules * Scale,
+    Columns = bearer_columns(Bitmap, Info),
     Text = maps:get(text, Info, undefined),
-    TextRows = text_rows(Text, Bitmap, Scale, O, ImageWidth, BearerModules),
+    TextRows = text_rows(Text, Bitmap, Scale, O, ImageWidth, Columns),
     TextHeight = length(TextRows),
     Gap = case TextRows of
               [] -> 0;
@@ -66,6 +72,7 @@ paint({_, Height, _, _}, _Options) when Height =/= 1 ->
 options() ->
     #{scale => 4,
       bar_height => 30,
+      bearer => auto,
       background => {255, 255, 255},
       foreground => {0, 0, 0},
       hri => false}.
@@ -81,6 +88,10 @@ check_option(bar_height, Value, Acc) when is_integer(Value), Value >= 1 ->
     Acc#{bar_height => Value};
 check_option(hri, Value, Acc) when is_boolean(Value) ->
     Acc#{hri => Value};
+check_option(bearer, auto, Acc) ->
+    Acc#{bearer => auto};
+check_option(bearer, Value, Acc) when is_integer(Value), Value >= 0, Value =< 64 ->
+    Acc#{bearer => Value};
 check_option(background, Value, Acc) ->
     check_color(background, Value, Acc);
 check_option(foreground, Value, Acc) ->
@@ -100,6 +111,26 @@ check_color(Name, Value, _Acc) ->
 %%% ===================================================================
 %%% The painting
 %%% ===================================================================
+
+%% The thickness of the horizontal bands: what the caller asks for, or what
+%% the map of the symbol says.  GS1 5.3.2.4 knows two cases, a band of 4.83
+%% millimetre for a printing plate and one of at least twice the narrow bar
+%% for a plateless method, so the caller may name the thickness itself.
+-spec bearer_modules(auto | non_neg_integer(), map()) -> non_neg_integer().
+bearer_modules(auto, Info) -> maps:get(bearer_zone, Info, 0);
+bearer_modules(Modules, _Info) -> Modules.
+
+%% The vertical bars the row of the coder already carries: the dark run at its
+%% two ends.  A symbol without a bearer zone has none, even though its first
+%% module is dark — that one is a bar of the body.
+-spec bearer_columns(bitstring(), map()) -> non_neg_integer().
+bearer_columns(Bitmap, Info) ->
+    case maps:get(bearer_zone, Info, 0) of
+        0 ->
+            0;
+        _ ->
+            length(lists:takewhile(fun(B) -> B =:= 1 end, [B || <<B:1>> <= Bitmap]))
+    end.
 
 %% One row of the body: every module becomes a block of `Scale' pixels.
 -spec bar_row(bitstring(), pos_integer(), color(), color()) -> iolist().

@@ -11,11 +11,13 @@
 
 -export([the_bearer_frame/1,
          the_text_stands_below_the_frame/1,
+         the_bearer_band_can_be_named/1,
          no_frame_without_a_bearer_zone/1]).
 
 -spec all() -> [atom()].
 all() -> [the_bearer_frame,
           the_text_stands_below_the_frame,
+          the_bearer_band_can_be_named,
           no_frame_without_a_bearer_zone].
 
 -spec suite() -> [[]].
@@ -87,6 +89,28 @@ the_text_stands_below_the_frame(_Config) ->
     ?assertEqual([], [P || {X, _} = P <- Ink,
                            X < Bearer orelse X >= ImageWidth - Bearer]).
 
+%% GS1 5.3.2.4 knows two kinds of bearer bar, one for a printing plate and a
+%% thinner one for a plateless method, so the caller may name the thickness of
+%% the horizontal bands.  The vertical ones come from the row of the coder and
+%% keep their own thickness, and the digits keep the room between them.
+the_bearer_band_can_be_named(_Config) ->
+    Scale = 4,
+    Thin = 2 * Scale,
+    {ImageWidth, Height, Samples} = paint(#{scale => Scale, bar_height => 20,
+                                            bearer => 2}),
+    Body = 20 * Scale,
+    ?assertEqual(2 * Thin + Body, Height),
+    ?assertEqual(solid_row(ImageWidth, <<0, 0, 0>>), row(Samples, ImageWidth, 0)),
+    ?assertEqual(solid_row(ImageWidth, <<0, 0, 0>>), row(Samples, ImageWidth, Thin - 1)),
+    %% the row under the upper band already belongs to the body: its quiet
+    %% zone is light, its vertical bearer bar is dark
+    ?assertEqual(<<255, 255, 255>>, pixel(Samples, ImageWidth, Thin, 6 * Scale)),
+    ?assertEqual(<<0, 0, 0>>, pixel(Samples, ImageWidth, Thin, 0)),
+    %% the vertical bars of the row are still five modules wide
+    ?assertEqual(<<0, 0, 0>>, pixel(Samples, ImageWidth, Thin + Body - 1, 4 * Scale)),
+    ?assertEqual(<<255, 255, 255>>,
+                 pixel(Samples, ImageWidth, Thin + Body - 1, 5 * Scale)).
+
 %% A symbol whose map says nothing about a bearer zone gets no frame: the
 %% decorator paints the body and nothing else.
 no_frame_without_a_bearer_zone(_Config) ->
@@ -112,6 +136,10 @@ row(Samples, RowSize, Y) ->
 -spec solid_row(pos_integer(), binary()) -> binary().
 solid_row(ImageWidth, Color) ->
     binary:copy(Color, ImageWidth).
+
+-spec pixel(binary(), pos_integer(), non_neg_integer(), non_neg_integer()) -> binary().
+pixel(Samples, RowSize, Y, X) ->
+    binary:part(Samples, (Y * RowSize + X) * 3, 3).
 
 -spec is_solid_row(binary()) -> boolean().
 is_solid_row(Row) ->
