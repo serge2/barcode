@@ -13,12 +13,12 @@
          init_per_testcase/2, end_per_testcase/2]).
 
 -export([symbol_shape/1,
-         png_of_the_symbol/1,
+         the_text_of_the_symbol/1,
          incorrect_text/1]).
 
 -spec all() -> [atom()].
 all() -> [symbol_shape,
-          png_of_the_symbol,
+          the_text_of_the_symbol,
           incorrect_text].
 
 -spec suite() -> [[]].
@@ -44,44 +44,43 @@ end_per_testcase(_Case, _Config) ->
 %%% Test cases
 %%%===================================================================
 
-%% The shape the coder reports is the shape of the symbol it made, and the
-%% bitmap is exactly as wide and as tall as that shape says.  The numbers
-%% below are the ones the symbology gives, not the ones read back from the
-%% coder, so a change of a module table shows up here as a failure.
+%% The shape the coder reports is the shape of the row it made: one row of
+%% modules, the height being the business of the decorator.  The number below
+%% is the one the symbology gives — a start, thirteen characters, the check
+%% character and a stop of eleven modules each, thirteen for the stop pattern,
+%% and the quiet zone of ten modules on each hand — not the one read back from
+%% the coder, so a change of a module table shows up here as a failure.
 symbol_shape(_Config) ->
     lists:foreach(
-      fun({Text, Width, Height}) ->
-              {ReportedWidth, ReportedHeight, Bitmap} = code128:encode(Text),
-              ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
-              ?assertEqual(Width * Height, bit_size(Bitmap))
+      fun({Text, Width}) ->
+              {ReportedWidth, ReportedHeight, Bitmap, _} = code128:encode(Text),
+              ?assertEqual({Width, 1}, {ReportedWidth, ReportedHeight}),
+              ?assertEqual(Width, bit_size(Bitmap))
       end,
       accepted()).
 
-%% The bitmap of the symbol is the input of the PNG writer, which is told the
-%% same shape and writes it into the header of the file.
-png_of_the_symbol(_Config) ->
+%% The map of the symbol carries the text the bars spell, character for
+%% character; the check character closes the bars and is not part of the text.
+the_text_of_the_symbol(_Config) ->
     lists:foreach(
-      fun({Text, Width, Height}) ->
-              {W, H, Bitmap} = code128:encode(Text),
-              Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
-              ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
-                           binary:part(Png, 0, 8)),
-              ?assertEqual(<<"IHDR">>, binary:part(Png, 12, 4)),
-              ?assertMatch(<<Width:32, Height:32, 1:8, 0:8>>,
-                           binary:part(Png, 16, 10))
+      fun({Text, _Width}) ->
+              {_, _, _, Info} = code128:encode(Text),
+              ?assertEqual(Text, maps:get(text, Info))
       end,
       accepted()).
 
 %% A text the symbology does not take is refused: the coder does not quietly
 %% encode something that looks like the code but says something else.  Here
-%% the codepoint is outside the 0..127 charset of the code.
+%% the codepoint is outside the 0..127 charset of the code, and a charlist is
+%% refused as well, since the map would carry a list instead of text.
 incorrect_text(_Config) ->
-    ?assertException(error, incorrect_text, code128:encode(unicode:characters_to_binary([1060]))).
+    ?assertException(error, incorrect_text, code128:encode(unicode:characters_to_binary([1060]))),
+    ?assertException(error, incorrect_text, code128:encode("Hello, world!")).
 
 %%%===================================================================
 %%% The texts of this coder
 %%%===================================================================
 
-%% {Text, Width, Height}.
+%% {Text, Width}.
 accepted() ->
-    [{<<"Hello, world!">>, 198, 30}].
+    [{<<"Hello, world!">>, 198}].

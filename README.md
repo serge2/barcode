@@ -32,17 +32,19 @@ and can be set by you explicitly.
 ## How to use
 
 The library is a set of coders, one per kind of code, plus a writer of
-PNG files.  A coder is asked for a picture of the code and answers with
-its size and with the picture itself; the writer turns that into a file.
+PNG files.  A coder is asked for a code and answers with its shape, the
+picture itself, and a map of what the picture says; a decorator turns that
+into a picture of the size and the colors a caller asks for, and the writer
+puts it into a file.
 
 ```erlang
-%% a code128 symbol of a text, as a bitmap of 198 by 30 modules
+%% one row of 198 modules, and the text the bars spell
 1> code128:encode(<<"Hello, world!">>).
-{198,30,<<0,52,...>>}
+{198,1,<<0,52,...>>,#{text => <<"Hello, world!">>}}
 
 %% painted into a png file
-3> {W,H,B} = code128:encode(<<"Hello, world!">>),
-3> png:save("code128.png", W, H, B, grayscale, 1).
+3> {W,H,S} = code128_decor:paint(code128:encode(<<"Hello, world!">>), #{scale => 4}),
+3> png:save_rgb("code128.png", W, H, S).
 ok
 ```
 
@@ -873,6 +875,34 @@ from the row of the coder and keep their own width.
 | the standard 2 of 5 | the interleaved 2 of 5 | the ITF-14 with its bearer bars |
 |---------------------|------------------------|---------------------------------|
 | ![std](docs/std_2_of_5_decor_default.png) | ![interl](docs/interl_2_of_5_decor_default.png) | ![itf_14](docs/itf_14_decor_default.png) |
+
+## The decoration of a code 128
+
+`code128` answers with one row of modules and a map carrying the text the
+bars spell; the check character closes the bars and is not part of that text.
+`code128_decor` hands the row to the same engine the 2 of 5 decorators use,
+`itf_decor`, with the same settings and the same defaults — except `bearer`,
+which a code 128 never asks for.
+
+The human readable text of a code 128 is its text, letters included, and the
+OCR-B face of the engine carries the printable characters of Latin-1 — the
+digits, letters, punctuation and accents — on one baseline.  A character the
+face has no glyph for, a control character of the code, is left out, and a
+text made only of them leaves the bars alone.  The height of the text follows
+the band its glyphs cover, so a `p` or a comma grows the line downward and
+nothing else.
+
+```erlang
+1> Symbol = code128:encode(<<"Order 12345">>).
+{176,1,<<0,52,...>>,#{text => <<"Order 12345">>}}
+2> {W, H, Samples} = code128_decor:paint(Symbol, #{scale => 4, hri => true}).
+3> png:save_rgb("code128.png", W, H, Samples).
+ok
+```
+
+| a code 128, bars only | the same with its digits | the whole text it carries |
+|-----------------------|--------------------------|---------------------------|
+| ![plain](docs/code128_decor_default.png) | ![digits](docs/code128_decor_digits.png) | ![text](docs/code128_decor_text.png) |
 
 ## The ECI numbers
 

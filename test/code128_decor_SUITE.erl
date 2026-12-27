@@ -1,0 +1,116 @@
+-module(code128_decor_SUITE).
+
+%% The painting of a code 128 symbol: the size of the picture a scale and a
+%% bar height give, the bars themselves, and the text under them — which the
+%% OCR-B face draws only when the text has digits to draw.
+
+-include_lib("stdlib/include/assert.hrl").
+
+-export([all/0, suite/0,
+         init_per_suite/1, end_per_suite/1,
+         init_per_testcase/2, end_per_testcase/2]).
+
+-export([picture_size/1,
+         the_bars_are_the_symbol/1,
+         the_digits_stand_under_the_bars/1,
+         a_text_of_letters_is_drawn/1,
+         a_text_of_control_characters_leaves_the_bars_alone/1]).
+
+-spec all() -> [atom()].
+all() -> [picture_size,
+          the_bars_are_the_symbol,
+          the_digits_stand_under_the_bars,
+          a_text_of_letters_is_drawn,
+          a_text_of_control_characters_leaves_the_bars_alone].
+
+-spec suite() -> [[]].
+suite() -> [].
+
+-spec init_per_suite([tuple()]) -> [tuple()].
+init_per_suite(Config) -> Config.
+
+-spec end_per_suite([tuple()]) -> term().
+end_per_suite(_Config) -> ok.
+
+-spec init_per_testcase(atom(), [tuple()]) -> [tuple()].
+init_per_testcase(_Case, Config) -> Config.
+
+-spec end_per_testcase(atom(), [tuple()]) -> term().
+end_per_testcase(_Case, _Config) -> ok.
+
+%%%===================================================================
+%%% Test cases
+%%%===================================================================
+
+%% Without the text the picture is the row of the symbol, scaled: as wide as
+%% its modules say, as tall as the bar height asks.
+picture_size(_Config) ->
+    {Width, _, _, _} = code128:encode(<<"12345">>),
+    Scale = 3,
+    {ImageWidth, ImageHeight, Samples} = paint(<<"12345">>, #{scale => Scale, bar_height => 20}),
+    ?assertEqual(Width * Scale, ImageWidth),
+    ?assertEqual(20 * Scale, ImageHeight),
+    ?assertEqual(ImageWidth * ImageHeight * 3, byte_size(Samples)).
+
+%% Every module of the row becomes a block of `Scale' pixels of its color, and
+%% the body repeats that row as many times as the bar height asks.
+the_bars_are_the_symbol(_Config) ->
+    {_, _, Bitmap, _} = code128:encode(<<"Hello, world!">>),
+    Scale = 3,
+    {_, ImageHeight, Samples} =
+        paint(<<"Hello, world!">>, #{scale => Scale, bar_height => 20,
+                                     foreground => {10, 20, 30}, background => {200, 210, 220}}),
+    One = iolist_to_binary(
+            [lists:duplicate(Scale, if Bit =:= 1 -> <<10, 20, 30>>;
+                                      true -> <<200, 210, 220>>
+                                   end)
+             || <<Bit:1>> <= Bitmap]),
+    ?assertEqual(binary:copy(One, ImageHeight), Samples).
+
+%% With the text asked for the picture grows by the digits and the band that
+%% keeps them off the bars.
+the_digits_stand_under_the_bars(_Config) ->
+    Scale = 4,
+    {ImageWidth, PlainHeight, Plain} = paint(<<"12345">>, #{scale => Scale, bar_height => 20}),
+    {_, TextHeight, Samples} = paint(<<"12345">>, #{scale => Scale, bar_height => 20,
+                                                    hri => true}),
+    ?assert(TextHeight > PlainHeight),
+    ?assertEqual(Plain, binary:part(Samples, 0, PlainHeight * ImageWidth * 3)),
+    ?assertEqual(binary:copy(<<255, 255, 255>>, ImageWidth),
+                 binary:part(Samples, PlainHeight * ImageWidth * 3, ImageWidth * 3)),
+    Ink = [X || Y <- lists:seq(PlainHeight + Scale, TextHeight - 1),
+                X <- lists:seq(0, ImageWidth - 1),
+                binary:at(Samples, (Y * ImageWidth + X) * 3) < 128],
+    ?assert(Ink =/=[]).
+
+%% The face of the engine carries the printable characters of Latin-1, so the
+%% text of a code 128 is drawn as it reads; a control character has no glyph
+%% and is left out, and a text made only of them leaves the bars alone.
+a_text_of_letters_is_drawn(_Config) ->
+    Scale = 4,
+    {_, PlainHeight, Plain} = paint(<<"Hello, world!">>, #{scale => Scale, bar_height => 20}),
+    {_, TextHeight, Samples} = paint(<<"Hello, world!">>, #{scale => Scale, bar_height => 20,
+                                                            hri => true}),
+    ?assert(TextHeight > PlainHeight),
+    {ImageWidth, _, _} = paint(<<"Hello, world!">>, #{scale => Scale, bar_height => 20}),
+    ?assertEqual(Plain, binary:part(Samples, 0, PlainHeight * ImageWidth * 3)),
+    Ink = [X || Y <- lists:seq(PlainHeight, TextHeight - 1),
+                X <- lists:seq(0, ImageWidth - 1),
+                binary:at(Samples, (Y * ImageWidth + X) * 3) < 128],
+    ?assert(Ink =/=[]).
+
+a_text_of_control_characters_leaves_the_bars_alone(_Config) ->
+    Scale = 4,
+    {_, PlainHeight, Plain} = paint(<<1, 2, 3>>, #{scale => Scale, bar_height => 20}),
+    {_, TextHeight, Samples} = paint(<<1, 2, 3>>, #{scale => Scale, bar_height => 20,
+                                                    hri => true}),
+    ?assertEqual(PlainHeight, TextHeight),
+    ?assertEqual(Plain, Samples).
+
+%%%===================================================================
+%%% The helpers
+%%%===================================================================
+
+-spec paint(binary(), map()) -> {pos_integer(), pos_integer(), binary()}.
+paint(Text, Options) ->
+    code128_decor:paint(code128:encode(Text), Options).

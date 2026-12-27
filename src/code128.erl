@@ -53,12 +53,16 @@
 -define(MODE_B, 2).
 -define(MODE_C, 3).
 
--define(HEIGHT, 30).
 -define(QUIET_ZONE_SIZE, 10).
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap} | no_return() when
-  Text :: binary(), Width::pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring().
+%% The coder answers with one row of modules and the text it encoded; the
+%% height, the colors and the human readable text are the business of
+%% `code128_decor'.
+-spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
+  Text :: binary(), Width :: pos_integer(),
+  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+encode(Text) when not is_binary(Text) ->
+    error(incorrect_text);
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     lists:all(fun(Ch) -> Ch >= 0 andalso Ch =< 127 end, Chars) orelse error(incorrect_text),
@@ -67,8 +71,7 @@ encode(Text) ->
     StartValue = start_value(Mode),
     Bitstring = loop(Mode, Chars, [StartValue], Start),
     Width = bit_size(Bitstring),
-    Height = ?HEIGHT,
-    {Width, Height, list_to_bitstring(lists:duplicate(Height, Bitstring))}.
+    {Width, 1, Bitstring, #{text => Text}}.
 
 
 loop(Mode, [Ch | Rest] = Chars, Values, BinAcc) when Mode == ?MODE_A; Mode == ?MODE_B->
