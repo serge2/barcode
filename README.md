@@ -357,11 +357,10 @@ with the picture, and the writer of PNG puts it into a file, as it does
 for every other code of this library.
 
 ```erlang
-%% the symbol of a text, drawn of rounded squares with rounded eyes
+%% the symbol of a text, drawn of tracks with rounded eyes
 1> [Symbol] = qrcode:encode(<<"https://example.com">>, #{ecc_level => h}).
-2> {W, H, Samples} = qr_decor:paint(Symbol, #{shape => rounded, radius => 0.35,
-                                              gap => 0.08, eye => rounded,
-                                              eye_radius => 2.5}).
+2> {W, H, Samples} = qr_decor:paint(Symbol, #{shape => rounded,
+                                              eye => rounded}).
 3> png:save_rgb("qr.png", W, H, Samples).
 ok
 
@@ -378,10 +377,7 @@ ok
 | `scale`        | pixels per module                           | 8             |
 | `shape`        | `square`, `circle`, `rounded`, `squircle`   | `square` |
 | `gap`          | 0..0.5 of a module left free around it      | 0.0 |
-| `radius`       | 0..0.5 of a module, the rounded corners     | 0.25 |
 | `eye`          | `square`, `rounded`, `circle`               | `square` |
-| `eye_radius`   | 0..3.5 modules, the rounding of an eye      | 2.0 |
-| `eye_overlap`  | 0..1 modules, the ring of an eye thickened  | 0.0 |
 | `antialias`    | the edges drawn in shades, or in two colors | true |
 | `background`   | `{R, G, B}`                                 | `{255,255,255}` |
 | `foreground`   | `{R, G, B}`                                 | `{0, 0, 0}` |
@@ -392,11 +388,14 @@ reader finds a QR symbol by the finder patterns of 7.3.2 and measures the
 runs of dark and light modules along a row through their middle, so those
 runs have to stay continuous.  The eyes therefore have their own settings
 and are always drawn as one figure each, never as a mosaic of modules:
-`shape`, `gap` and `radius` reach the eyes as little as the eyes reach the
+`shape` and `gap` reach the eyes as little as the eyes reach the
 modules around them.  A client who wants the same look everywhere writes
-the two settings alike — `shape => circle, eye => circle`.  `eye_overlap`
-thickens the ring of an eye from both sides at once, which is what a small
-picture of the symbol loses first.
+the two settings alike — `shape => circle, eye => circle`.  An eye is
+rounded by a fixed 2.5 modules of its box of seven by seven — the ring by
+two and a half, its inner edge by one and a half, the pupil of three by
+three by half a module — which is the look of the decorative codes in the
+wild, and the ring keeps the whole box, because it is the first thing a
+small picture of the symbol loses.
 
 The middle of a symbol is where the codewords of the error correction
 live: ask for the level you need before leaving a place there, or keep the
@@ -442,32 +441,31 @@ The same three at `scale => 16`, where the cut of the corners is seen:
 |----------|------------|----------|
 | ![square](docs/decor_square_big.png) | ![squircle](docs/decor_squircle_big.png) | ![circle](docs/decor_circle_big.png) |
 
-`shape` names the figure a module is drawn as.  `radius` says how far the
-corners of `rounded` are cut, as a part of a module; the other three
-figures take the whole module and do not ask for it.
+`shape` names the figure a module is drawn as.  Three of the four — the
+square, the disc and the squircle — are drawn over one module at a time and
+know nothing of what stands next to it.  The fourth, `rounded`, is drawn over
+the row of modules: it looks at the neighbors of a module and rounds only the
+corners where a run of dark ends, and only the corner where a run turns
+around a light module is rounded from the other side.  A run of modules
+therefore becomes a track with rounded ends and rounded bends; the picture
+reads as tracks, not as a mosaic of figures.
 
-`rounded` and `squircle` cut the same corners in two different ways.  A
-`rounded` module is a square with four quarter-discs of `radius` cut out
-of its corners: its edge is a straight side, then an arc, then a straight
-side again, and the arc begins where the side ends.  A `squircle` is the
-superellipse |x|⁴ + |y|⁴ = r⁴ inscribed in the module: its edge is one
-curve, bending away from the square as soon as it leaves the middle of a
-side and flattening back into it.  The two keep almost the same area —
-at `radius => 0.25` they keep the same 96% of the module — and differ
-where the corner is: along the diagonal a `rounded` module of 0.25 keeps
-0.603 of a module from the center, a squircle 0.595, a square 0.707 and a
-disc 0.5.  What the superellipse buys is the look: no seam where the arc
-meets the side.  What `rounded` buys is the knob — `radius => 0` is a
-square, `radius => 0.5` is a disc, and the squircle has no such setting.
+The squircle keeps the sides of a module straight and rounds its corner by
+0.4 of a module, which is deep enough that a module of four pixels to a side
+has no corner of its own left.  Of the three figures of a single module the
+disc cuts the most — a disc keeps 80% of the area of a square, a squircle
+84%.  The tracks keep a module whole wherever a run goes straight and give a
+little at its ends and at its bends, so they cover 98% of what a square
+covers.
 
-| `rounded`, `radius => 0.1` | `rounded`, `radius => 0.4` | `squircle` |
-|----------------------------|----------------------------|------------|
-| ![r01](docs/decor_rounded_r01_big.png) | ![r04](docs/decor_rounded_r04_big.png) | ![squircle](docs/decor_squircle_big.png) |
+`gap` cuts the background between the figures of a module, as a part of a
+module, and past 0.5 the figures stop touching one another at all.  It does
+not reach the tracks: a track that was cut apart by a gap is no longer a
+track.
 
-Between a square and a disc a disc keeps 86% of the area of a square, a
-squircle 95%.  `gap` cuts the background between the figures, also as a
-part of a module, and past 0.5 the figures stop touching one another at
-all.
+| `square` | `rounded` |
+|----------|-----------|
+| ![square](docs/decor_square_big.png) | ![rounded](docs/decor_rounded_big.png) |
 
 | `gap => 0.0` | `gap => 0.15` |
 |--------------|---------------|
@@ -475,14 +473,12 @@ all.
 
 ### The eyes
 
-| `eye => square` | `eye => rounded` | `eye => circle` | `eye => circle`, `eye_overlap => 0.35` |
-|-----------------|------------------|-----------------|----------------------------------------|
-| ![square](docs/decor_eye_square.png) | ![rounded](docs/decor_eye_rounded.png) | ![circle](docs/decor_eye_circle.png) | ![thick](docs/decor_eye_thick.png) |
+| `eye => square` | `eye => rounded` | `eye => circle` |
+|-----------------|------------------|-----------------|
+| ![square](docs/decor_eye_square.png) | ![rounded](docs/decor_eye_rounded.png) | ![circle](docs/decor_eye_circle.png) |
 
-All four are the same symbol with the same `shape => circle` and
-`gap => 0.1` over its modules: only the three eyes change.  The last one
-is the same symbol printed small, where the ring of an eye is what a
-reader loses first, and `eye_overlap` is what gives it back.
+All three are the same symbol with the same `shape => circle` and
+`gap => 0.1` over its modules: only the three eyes change.
 
 ### The colors and the edges
 
@@ -510,9 +506,8 @@ covered by its recovery:
 1> [Symbol] = qrcode:encode(<<"https://example.com/">>, #{ecc_level => h}).
 2> {W, H, Samples} = qr_decor:paint(Symbol,
                                     #{scale => 10, shape => squircle,
-                                      radius => 0.4, gap => 0.1,
-                                      eye => rounded, eye_radius => 2.0,
-                                      eye_overlap => 0.25,
+                                      gap => 0.1,
+                                      eye => rounded,
                                       logo_modules => 11,
                                       background => {250, 250, 250},
                                       foreground => {18, 33, 66}}).

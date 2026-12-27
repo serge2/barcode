@@ -15,6 +15,7 @@
 -export([picture_size/1,
          plain_picture_follows_the_modules/1,
          the_gap_eats_the_module/1,
+         the_rounded_modules_are_tracks/1,
          the_shapes_are_not_the_same/1,
          the_eyes_are_found/1,
          the_logo_cuts_a_margin/1,
@@ -30,6 +31,7 @@
 all() -> [picture_size,
           plain_picture_follows_the_modules,
           the_gap_eats_the_module,
+          the_rounded_modules_are_tracks,
           the_shapes_are_not_the_same,
           the_eyes_are_found,
           the_logo_cuts_a_margin,
@@ -105,13 +107,19 @@ the_shapes_are_not_the_same(_Config) ->
     lists:foreach(fun(Shape) ->
         ?assertEqual({255, 255, 255}, Corner(#{shape => Shape}))
     end, [rounded, squircle, circle]),
-    %% the area a shape keeps, from the whole module down to the disc
+    %% the area a shape keeps, from the whole module down to the disc: the
+%% squircle cuts its corners by 0.4 of a module, the disc by half of it, and
+%% the tracks of `rounded' keep the module whole where a run goes straight
+%% and give a little at its ends and at its bends.  The count is taken of
+%% hard edges, where a pixel belongs to one color or the other.
     Area = fun(Shape) ->
-        {_W, _H, Samples} = paint(#{scale => Scale, shape => Shape}),
+        {_W, _H, Samples} = paint(#{scale => Scale, shape => Shape, antialias => false}),
         dark_pixels(Samples, 0)
     end,
     ?assert(Area(squircle) < Area(square)),
-    ?assert(Area(circle) < Area(squircle)).
+    ?assert(Area(circle) < Area(squircle)),
+    ?assert(Area(squircle) < Area(rounded)),
+    ?assert(Area(rounded) < Area(square)).
 
 %% A gap leaves the background between the modules: the middle of a dark
 %% module stays dark, its corner, which the module no longer covers, does
@@ -137,12 +145,12 @@ the_eyes_are_found(_Config) ->
                  pixel_of(#{scale => Scale, antialias => false}, Scale, X, Y)),
     ?assertEqual({255, 255, 255},
                  pixel_of(#{scale => Scale, antialias => false,
-                            eye => rounded, eye_radius => 3.0}, Scale, X, Y)),
+                            eye => rounded}, Scale, X, Y)),
     %% The middle of the top edge of the same eye stays dark: the ring is
     %% there, only its corner is rounded away.
     ?assertEqual({0, 0, 0},
                  pixel_of(#{scale => Scale, antialias => false,
-                            eye => rounded, eye_radius => 3.0}, Scale, X + 3, Y)),
+                            eye => rounded}, Scale, X + 3, Y)),
     ?assert(MWidth > 0).
 
 %% The eyes know nothing of the settings of a module, and the modules know
@@ -270,9 +278,11 @@ the_decoration_reads_back(_Config) ->
         Picture = qr_decor:paint(Symbol, Options),
         ?assertEqual(element(3, Symbol), modules(Picture, Options))
     end, [#{}, #{scale => 1}, #{scale => 3}, #{scale => 8},
-          #{shape => circle}, #{shape => rounded, radius => 0.4},
+          #{shape => circle}, #{shape => rounded},
           #{shape => squircle}, #{shape => circle, gap => 0.2},
-          #{shape => rounded, gap => 0.15, radius => 0.3}]).
+          #{shape => rounded, gap => 0.15}]).
+
+
 
 %% A setting the decorator does not know, or a value it does not take, is
 %% said out loud instead of being passed over.
@@ -280,7 +290,39 @@ invalid_option(_Config) ->
     lists:foreach(fun(Options) ->
         ?assertError({invalid_option, _, _}, qr_decor:paint(symbol(), Options))
     end, [#{shape => hexagon}, #{scale => 0}, #{gap => 0.7}, #{eyes => rounded},
+          #{radius => 0.3}, #{eye_overlap => 0.5}, #{eye_radius => 2.5},
           #{background => {300, 0, 0}}, #{foreground => {16, 76}}]).
+
+%% The tracks of `rounded' are drawn over the row of modules, not over each
+%% module of it: the end of a run is rounded away, the seam of two modules of
+%% one run stays whole, and the place where a run turns around a light module
+%% is filled.  The elbow below is three dark modules; the grid is drawn by
+%% hand so that the three cases stand where they can be named.
+the_rounded_modules_are_tracks(_Config) ->
+    Scale = 8,
+    Grid = <<0:5, 2#01100:5, 2#01000:5, 0:5>>,
+    Picture = qr_decor:paint({5, 4, Grid}, #{scale => Scale, shape => rounded,
+                                             antialias => false}),
+    {RowSize, _, Samples} = Picture,
+    At = fun(X, Y) -> pixel(Samples, RowSize, X, Y) end,
+    Dark = {0, 0, 0}, Light = {255, 255, 255},
+    %% the corner of the module at the end of the run, cut away
+    ?assertEqual(Light, At(2 * Scale + Scale - 1, Scale - 1)),
+    %% the seam of the two modules of the run, whole
+    ?assertEqual(Dark, At(2 * Scale, Scale + Scale div 2)),
+    %% the bend of the run, rounded inward: the point of the corner stays
+    %% dark, the middle of the light module behind it does not
+    ?assertEqual(Dark, At(2 * Scale, 2 * Scale)),
+    ?assertEqual(Light, At(2 * Scale + Scale div 2, 2 * Scale + Scale div 2)),
+    %% the gap does not reach the tracks: the same three places of the same
+    %% picture, asked with a gap
+    {RowSize2, _, Samples2} = qr_decor:paint({5, 4, Grid}, #{scale => Scale,
+                                                             shape => rounded,
+                                                             gap => 0.3,
+                                                             antialias => false}),
+    At2 = fun(X, Y) -> pixel(Samples2, RowSize2, X, Y) end,
+    ?assertEqual(Dark, At2(2 * Scale, Scale + Scale div 2)),
+    ?assertEqual(Dark, At2(2 * Scale, 2 * Scale)).
 
 %%%===================================================================
 %%% The helpers

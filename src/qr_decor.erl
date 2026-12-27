@@ -9,10 +9,11 @@
 %% writes into a file.
 %%
 %% The decoration is made of:
-%% the shape of a module        - a square, a disc, a square with rounded
-%%                                corners, a squircle
+%% the shape of a module        - a square, a disc, a squircle, or the
+%%                                tracks the row of modules makes when each
+%%                                of its ends is rounded
 %% the gap between the modules  - the modules shrink, the background shows
-%%                                between them
+%%                                between them; the tracks do not shrink
 %% the eyes of the symbol       - the three finder patterns of 7.3.2 drawn
 %%                                as a rounded ring with a rounded pupil,
 %%                                as the decorative codes in the wild draw
@@ -70,10 +71,7 @@ options() ->
     #{scale => 8,                    % pixels per module
       shape => square,               % square | circle | rounded | squircle
       gap => 0.0,                    % of a module, left free around it
-      radius => 0.25,                % of a module, the rounded corners
       eye => square,                 % square | rounded | circle
-      eye_radius => 2.0,             % modules, the rounding of an eye
-      eye_overlap => 0.0,            % modules, the ring of an eye thickened
       antialias => true,
       background => {255, 255, 255},
       foreground => {0, 0, 0},
@@ -98,15 +96,9 @@ check_option(shape, Value, Acc)
     Acc#{shape => Value};
 check_option(gap, Value, Acc) when is_number(Value), Value >= 0, Value < 0.5 ->
     Acc#{gap => Value * 1.0};
-check_option(radius, Value, Acc) when is_number(Value), Value >= 0, Value =< 0.5 ->
-    Acc#{radius => Value * 1.0};
-check_option(eye_overlap, Value, Acc) when is_number(Value), Value >= 0, Value =< 1.0 ->
-    Acc#{eye_overlap => Value * 1.0};
 check_option(eye, Value, Acc)
   when Value =:= square; Value =:= rounded; Value =:= circle ->
     Acc#{eye => Value};
-check_option(eye_radius, Value, Acc) when is_number(Value), Value >= 0, Value =< 3.5 ->
-    Acc#{eye_radius => Value * 1.0};
 check_option(antialias, Value, Acc) when Value =:= true; Value =:= false ->
     Acc#{antialias => Value};
 check_option(background, Value, Acc) ->
@@ -293,26 +285,22 @@ cover(X, Y, ModuleX, ModuleY, Paint) ->
     #{grid := Grid, scale := Scale, eyes := Eyes, o := O} = Paint,
     U = (X rem Scale) * 1.0 / Scale,
     V = (Y rem Scale) * 1.0 / Scale,
-    case module_at(Grid, ModuleX, ModuleY) of
-        0 ->
-            0.0;
-        1 ->
-            case eye_box_of(ModuleX, ModuleY, Eyes) of
-                none ->
-                    #{shape := Shape, gap := Gap, radius := Radius} = O,
-                    Fun = fun(UU, VV) -> module_shape(Shape, UU, VV, Gap, Radius) end,
-                    spread(Fun, U, V, Scale, O);
-                {BX, BY} ->
-                    %% An eye is drawn by its own settings and as one
-                    %% figure, not as a mosaic of modules: the reader finds
-                    %% the symbol by these three figures, and they have to
-                    %% stay whole whatever the modules around them are made
-                    %% of.
-                    #{eye := Shape, eye_radius := Radius, eye_overlap := Overlap} = O,
-                    Fun = fun(UU, VV) -> eye_shape(Shape, UU, VV, Radius, Overlap) end,
-                    spread(Fun, (X - BX * Scale) * 1.0 / Scale,
-                              (Y - BY * Scale) * 1.0 / Scale, Scale, O)
-            end
+    case eye_box_of(ModuleX, ModuleY, Eyes) of
+        none ->
+            #{shape := Shape, gap := Gap} = O,
+            Bit = module_at(Grid, ModuleX, ModuleY),
+            Fun = fun(UU, VV) -> module_shape(Shape, Bit, UU, VV, Gap, Grid, ModuleX, ModuleY) end,
+            spread(Fun, U, V, Scale, O);
+        {BX, BY} ->
+            %% An eye is drawn by its own settings and as one
+            %% figure, not as a mosaic of modules: the reader finds
+            %% the symbol by these three figures, and they have to
+            %% stay whole whatever the modules around them are made
+            %% of.
+            #{eye := Shape} = O,
+            Fun = fun(UU, VV) -> eye_shape(Shape, UU, VV) end,
+            spread(Fun, (X - BX * Scale) * 1.0 / Scale,
+                      (Y - BY * Scale) * 1.0 / Scale, Scale, O)
     end.
 
 %% The value of a shape over one pixel: its middle when the edges are left
@@ -330,33 +318,116 @@ spread(Fun, U, V, _Scale, _O) ->
     Fun(U, V) * 1.0.
 
 %% The shapes of a module, in the coordinates of that module: 0 at its left
-%% edge, 1 at its right.
--spec module_shape(atom(), float(), float(), float(), float()) -> 0 | 1.
-module_shape(square, U, V, Gap, _Radius) ->
+%% edge, 1 at its right.  The square, the disc and the squircle cut their own
+%% corners and do not care what stands next to them; `rounded` is the one
+%% shape that asks the neighbors, and so it is drawn over the whole row of
+%% modules at once, as tracks.
+-spec module_shape(atom(), 0 | 1, float(), float(), float(), grid(),
+                   non_neg_integer(), non_neg_integer()) -> 0 | 1.
+module_shape(square, 1, U, V, Gap, _Grid, _X, _Y) ->
     b2i(U >= Gap andalso U =< 1.0 - Gap andalso V >= Gap andalso V =< 1.0 - Gap);
-module_shape(circle, U, V, Gap, _Radius) ->
+module_shape(circle, 1, U, V, Gap, _Grid, _X, _Y) ->
     Radius = 0.5 - Gap,
     b2i(sq(U - 0.5) + sq(V - 0.5) =< sq(Radius));
-module_shape(rounded, U, V, Gap, Radius) ->
-    b2i(rounded(U, V, Gap, Gap, 1.0 - Gap, 1.0 - Gap, max(Radius, 0.001)));
-module_shape(squircle, U, V, Gap, _Radius) ->
-    Radius = 0.5 - Gap,
-    b2i(sq(sq(U - 0.5)) + sq(sq(V - 0.5)) =< sq(sq(Radius))).
+module_shape(squircle, 1, U, V, Gap, _Grid, _X, _Y) ->
+    %% The squircle keeps its sides straight and rounds the corner by the
+    %% fixed part of a module, 0.4 — deep enough that a module of four pixels
+    %% to a side no longer has a corner of its own at all.
+    Radius = min(0.4, 0.5 - Gap),
+    b2i(rounded(U, V, Gap, Gap, 1.0 - Gap, 1.0 - Gap, Radius));
+module_shape(rounded, Bit, U, V, _Gap, Grid, X, Y) ->
+    b2i(track(Bit, U, V, corners(Grid, X, Y)));
+module_shape(_Shape, 0, _U, _V, _Gap, _Grid, _X, _Y) ->
+    0.
+
+%% The corners of a module which the tracks of `rounded` round, as the four
+%% pairs of the coordinate of the corner with its kind.  A corner where the
+%% module ends — the two modules next to it along the sides are light — is
+%% rounded away, and a corner where the track bends around a light module,
+%% the one at the diagonal being dark, is rounded from the other side
+%% instead.  The two kinds are the same arc of 0.4 of a module, seen from the
+%% dark side and from the light one, which is what makes the row read as
+%% tracks with rounded ends and bends.
+-spec corners(grid(), non_neg_integer(), non_neg_integer()) ->
+        [{0 | 1, 0 | 1, convex | concave}].
+corners(Grid, X, Y) ->
+    lists:filtermap(fun({CX, CY}) ->
+        {DX, DY} = {2 * CX - 1, 2 * CY - 1},
+        case {module_near(Grid, X, Y), module_near(Grid, X + DX, Y),
+              module_near(Grid, X, Y + DY), module_near(Grid, X + DX, Y + DY)} of
+            {1, 0, 0, _} -> {true, {CX, CY, convex}};
+            {0, 1, 1, 1} -> {true, {CX, CY, concave}};
+            _ -> false
+        end
+    end, [{0, 0}, {1, 0}, {0, 1}, {1, 1}]).
+
+%% The module at a place outside the picture is light, as the quiet zone
+%% around it is.
+-spec module_near(grid(), integer(), integer()) -> 0 | 1.
+module_near({Width, Height, _Rows} = Grid, X, Y) when X >= 0, Y >= 0, X < Width, Y < Height ->
+    module_at(Grid, X, Y);
+module_near(_Grid, _X, _Y) ->
+    0.
+
+%% Whether a point of a module belongs to the track it stands in.  A dark
+%% module is a whole square from which the rounded corners are cut; a light
+%% one carries nothing but the fill of a bend, which belongs to it only where
+%% the track of its two dark neighbors turns away.
+-spec track(0 | 1, float(), float(), [{0 | 1, 0 | 1, convex | concave}]) -> boolean().
+track(1, U, V, Corners) ->
+    lists:all(fun({CX, CY, Kind}) -> corner(Kind, U, V, CX, CY) end, Corners);
+track(0, U, V, Corners) ->
+    lists:any(fun({CX, CY, Kind}) -> Kind =:= concave andalso corner(Kind, U, V, CX, CY) end,
+              Corners).
+
+%% The corner of a module at (CX, CY), over the part of the module which
+%% reaches it: the square of 0.4 of a module by the corner, cut by the arc of
+%% that radius.  Both kinds are the same arc, read from the two sides: the
+%% end of a track loses what stands outside the arc, the bend of a track
+%% takes what stands outside it and nothing else.  The arc of an end and the
+%% arc of a bend are of one radius and of one center when a track turns, so
+%% the track is one figure with no seam in it.
+-spec corner(convex | concave, float(), float(), 0 | 1, 0 | 1) -> boolean().
+corner(convex, U, V, CX, CY) ->
+    not outside_arc(U, V, CX, CY);
+corner(concave, U, V, CX, CY) ->
+    outside_arc(U, V, CX, CY).
+
+%% Whether a point of a module stands in the corner of it and beyond the arc
+%% which rounds that corner away.
+-spec outside_arc(float(), float(), 0 | 1, 0 | 1) -> boolean().
+outside_arc(U, V, CX, CY) ->
+    {AX, AY} = {track_edge(CX), track_edge(CY)},
+    ((CX =:= 0 andalso U =< AX) orelse (CX =:= 1 andalso U >= AX)) andalso
+    ((CY =:= 0 andalso V =< AY) orelse (CY =:= 1 andalso V >= AY)) andalso
+    sq(U - AX) + sq(V - AY) > sq(track_radius()).
+
+%% The radius of the corner of a track, and the coordinate of the middle of
+%% its arc counted from the corner of the module.
+-spec track_radius() -> float().
+track_radius() -> 0.4.
+
+-spec track_edge(0 | 1) -> float().
+track_edge(0) -> track_radius();
+track_edge(1) -> 1.0 - track_radius().
 
 %% The shapes of an eye, in the coordinates of its box of seven by seven
 %% modules: the outer figure, the inner one cut out of it, the pupil put
 %% back in the middle.
-%% The overlap thickens the ring of the eye from both sides at once: the
-%% outer figure grows past the box of seven by seven, the light one inside
-%% it shrinks.  The ring of the finder pattern is what the reader measures,
-%% and a thin one is the first thing a small picture of the symbol loses.
--spec eye_shape(atom(), float(), float(), float(), float()) -> 0 | 1.
-eye_shape(Shape, U, V, Radius, Overlap) ->
-    Outer = figure(Shape, U, V, 0.0 - Overlap, 0.0 - Overlap,
-                   7.0 + Overlap, 7.0 + Overlap, Radius + Overlap),
-    Inner = figure(Shape, U, V, 1.0 + Overlap, 1.0 + Overlap,
-                   6.0 - Overlap, 6.0 - Overlap, max(Radius - 1.0, 0.001)),
-    Pupil = figure(Shape, U, V, 2.0, 2.0, 5.0, 5.0, max(Radius - 2.0, 0.001)),
+%% The ring of the finder pattern is what the reader measures, so it keeps
+%% the whole box of seven by seven and is not thinned by the settings of a
+%% module.
+%% The rounding is the same for all three figures of an eye, less the
+%% module each of them stands in from the one that holds it: at 2.5 modules
+%% of the box of seven by seven the ring is rounded by two and a half, its
+%% inner edge by one and a half, and the pupil of three by three by half a
+%% module, which is what the decorative codes in the wild look like.
+-spec eye_shape(atom(), float(), float()) -> 0 | 1.
+eye_shape(Shape, U, V) ->
+    Radius = 2.5,
+    Outer = figure(Shape, U, V, 0.0, 0.0, 7.0, 7.0, Radius),
+    Inner = figure(Shape, U, V, 1.0, 1.0, 6.0, 6.0, Radius - 1.0),
+    Pupil = figure(Shape, U, V, 2.0, 2.0, 5.0, 5.0, Radius - 2.0),
     b2i((Outer andalso not Inner) orelse Pupil).
 
 -spec figure(atom(), float(), float(), float(), float(), float(), float(), float()) -> boolean().
