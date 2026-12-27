@@ -224,6 +224,10 @@ the_format_of_the_symbol(_Config) ->
     ?assertEqual(<<"42serial">>, maps:get(text, AimInfo)),
     ?assert(carries(AimBitmap, ?START_C)),
     ?assert(carries(AimBitmap, ?FNC1)),
+    %% the message of GS1 speaks the characters of ISO/IEC 646, the format
+    %% having reserved the extension symbol; a message of AIM is a plain code
+    %% 128 and reaches the whole of Latin-1
+    ?assertMatch({_, 1, _, _}, code128:encode(<<"serial ", 228>>, #{format => {aim, <<"42">>}})),
     %% the free band is a setting, the symbology only gives its minimum
     {QuietWidth, _, _, _} = code128:encode(<<"Hello">>, #{quiet_zone_size => 4}),
     ?assertEqual(11 * 7 + 13 + 8, QuietWidth).
@@ -235,6 +239,8 @@ the_format_refuses(_Config) ->
                      code128:encode(<<>>, #{format => gs1})),
     ?assertException(error, {invalid_message, empty_field},
                      code128:encode(<<29, "010950600013476">>, #{format => gs1})),
+    ?assertException(error, {invalid_character, 252},
+                     code128:encode(<<"01095060001347", 252>>, #{format => gs1})),
     ?assertException(error, {invalid_indicator, <<"!">>},
                      code128:encode(<<"x">>, #{format => {aim, <<"!">>}})),
     ?assertException(error, {invalid_indicator, <<"423">>},

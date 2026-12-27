@@ -944,7 +944,12 @@ message; `{aim, Indicator}' is the format of AIM Global, where FNC1 takes the
 second one and the indicator before it — two digits or one letter — names the
 application.  A message of a format may carry GS, byte 29, between its fields:
 the coder puts FNC1 in its place, and the text the map reports keeps the GS,
-which is what a decoder gives back for that character.  The map also carries the
+which is what a decoder gives back for that character.  A message of GS1 is
+made of the characters of ISO/IEC 646 — the format reserves the extension
+symbol which lifts a character into the upper half of Latin-1, and does not
+let an application use it; the coder answers with `{invalid_character, Byte}'
+for a byte of 128 and above.  A message of the AIM format stays a plain code
+128 and reaches the whole of Latin-1 as any other one.  The map also carries the
 identifier of the symbology, `]C0', `]C1' or `]C2', whose modifier tells the
 three apart.  `quiet_zone_size' is the width of the free band on each hand, ten
 modules by default.

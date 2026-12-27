@@ -133,11 +133,25 @@ message(Text, gs1) ->
     lists:all(fun(Field) -> Field =/= <<>> end, Fields)
         andalso Fields =/= []
         orelse error({invalid_message, empty_field}),
+    is_ascii(Text) orelse error({invalid_character, high_byte(Text)}),
     {[fnc1 | join_fields(Fields)], Text, "1"};
 message(Text, {aim, Indicator}) ->
     is_indicator(Indicator) orelse error({invalid_indicator, Indicator}),
     {binary_to_list(Indicator) ++ [fnc1 | binary_to_list(Text)],
      <<Indicator/binary, Text/binary>>, "2"}.
+
+%% The message of GS1 is made of the characters of ISO/IEC 646: the format
+%% reserves the extension symbol FNC4, which is the only way the symbology
+%% reaches the upper half of Latin-1, and does not let an application use it.
+%% A message of the AIM format stays a plain code 128, its indicator only
+%% naming the application, and reaches the whole of Latin-1 as any other one.
+is_ascii(Text) -> high_byte(Text) =:= 0.
+
+high_byte(Text) ->
+    case lists:dropwhile(fun(Byte) -> Byte < 128 end, binary_to_list(Text)) of
+        [] -> 0;
+        [Byte | _] -> Byte
+    end.
 
 %% The fields of a message of a format, divided by GS.
 split_fields(Text) -> binary:split(Text, <<?GS>>, [global]).
