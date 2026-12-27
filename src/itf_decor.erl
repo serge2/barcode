@@ -5,10 +5,10 @@
 %% reaching below the body — and the engine paints that row larger, in the
 %% colors a caller asks for, with the human readable digits written under it.
 %%
-%% The digits are the OCR-B digits the EAN decorators use, spread across the
-%% width the bars occupy, one size for all of them.  The standard leaves the
-%% human readable interpretation of this symbology to the application, so the
-%% engine only asks whether it is wanted at all.
+%% The text is drawn in the OCR-B face the EAN decorators use, spread across
+%% the width the bars occupy, one size for every character of it.  The standard
+%% leaves the human readable interpretation of this symbology to the
+%% application, so the engine only asks whether it is wanted at all.
 %%
 %% A symbol whose map carries `bearer_zone' gets the bearer bars of an ITF-14
 %% carton: the two vertical bars are already in the row the coder answered
@@ -154,21 +154,27 @@ color_bytes({R, G, B}) ->
 %%% The text under the bars
 %%% ===================================================================
 
-%% The rows of the human readable text: the digits of the symbol spread
-%% across the room the text has, in the largest size that fits it.
+%% The rows of the human readable text: the characters of the symbol spread
+%% across the room the text has, in the largest size that fits it.  The face
+%% knows the digits and the printable characters of Latin-1, so a text is
+%% drawn as far as it speaks them; a character without a glyph — a control
+%% character of a code 128, say — is left out, and a text made only of them
+%% leaves the bars alone.
 -spec text_rows(binary() | undefined, bitstring(), pos_integer(), map(),
                 pos_integer(), non_neg_integer()) -> [iolist()].
 text_rows(undefined, _Bitmap, _Scale, _O, _ImageWidth, _BearerModules) ->
     [];
 text_rows(Text, Bitmap, Scale, O, ImageWidth, BearerModules) ->
+    Chars = [C || C <- binary_to_list(Text), ocrb_font:index(C) =/= error],
     case maps:get(hri, O) of
         false ->
             [];
+        true when Chars =:= [] ->
+            [];
         true ->
-            Digits = [D || D <- binary_to_list(Text), D >= $0, D =< $9],
             Span = text_span(Bitmap, Scale, BearerModules),
-            {W, H} = ocrb_text:fit_size([{bars, Digits}], #{bars => Span}),
-            Placements = spread(Digits, Span, W),
+            {W, H} = ocrb_text:fit_size([{bars, Chars}], #{bars => Span}),
+            Placements = spread(Chars, Span, W),
             Glyphs = ocrb_text:glyphs(Placements, W, H),
             [blend_row(ocrb_text:row(R, Placements, W, Glyphs, ImageWidth),
                        maps:get(foreground, O), maps:get(background, O))
