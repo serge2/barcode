@@ -18,6 +18,7 @@
          the_latin_1_of_the_symbol/1,
          the_high_characters_are_lifted_by_fnc4/1,
          the_digits_are_taken_by_set_c/1,
+         the_long_run_of_high_characters_is_lifted_once/1,
          the_single_character_is_moved_by_shift/1,
          the_format_of_the_symbol/1,
          the_format_refuses/1]).
@@ -29,6 +30,7 @@ all() -> [symbol_shape,
           the_latin_1_of_the_symbol,
           the_high_characters_are_lifted_by_fnc4,
           the_digits_are_taken_by_set_c,
+          the_long_run_of_high_characters_is_lifted_once,
           the_single_character_is_moved_by_shift,
           the_format_of_the_symbol,
           the_format_refuses].
@@ -97,9 +99,10 @@ incorrect_text(_Config) ->
       end,
       lists:seq(0, 255)).
 
-%% The upper half of Latin-1 is reached with FNC4, which costs one symbol per
-%% character: the width of a symbol of high characters grows by the eleven
-%% modules of that symbol over the width of the same text in ASCII.  The start,
+%% The upper half of Latin-1 is reached with FNC4: one symbol per character,
+%% or a pair of them opening a latch over a run of three at the end of the
+%% text.  The width of a symbol of high characters grows accordingly over the
+%% width of the same text in ASCII.  The start,
 %% the check character and the stop are counted once, as the symbology gives
 %% them.  The text
 %% of the map comes back byte for byte, the coder having read the binary as
@@ -112,10 +115,10 @@ the_latin_1_of_the_symbol(_Config) ->
               ?assertEqual(Text, maps:get(text, Info))
       end,
       latin_1()),
-    %% the same letters as ASCII, plus one FNC4 per high character
+    %% the same letters as ASCII, a pair of FNC4 lifting the last three of them
     {AsciiWidth, _, _, _} = code128:encode(<<"AOu">>),
     {HighWidth, _, _, _} = code128:encode(<<196,214,220>>),
-    ?assertEqual(AsciiWidth + 3 * 11, HighWidth).
+    ?assertEqual(AsciiWidth + 2 * 11, HighWidth).
 
 %% The pair of symbols which lifts a character into the upper half of Latin-1,
 %% read straight off the bars.  The patterns are the ones the table of the
@@ -124,6 +127,24 @@ the_latin_1_of_the_symbol(_Config) ->
 %% 11101011110, must not appear — 36 is the character the set reads 128 lower,
 %% and 70 is the check character the weighted sum gives, FNC4 counting as the
 %% first symbol, like any other one.
+%% A run of characters of the upper half is lifted once for all of them when
+%% the run is long enough to pay for the pair of FNC4 which opens it and, when
+%% the text goes on, the pair which closes it (4.3.4.2 d)).  Three characters
+%% at the end of the text and five in the middle are the shortest runs worth
+%% the latch; a shorter one pays FNC4 for every character, as before.
+the_long_run_of_high_characters_is_lifted_once(_Config) ->
+    lists:foreach(
+      fun({Text, Symbols}) ->
+              {Width, _, _, _} = code128:encode(Text),
+              ?assertEqual(11 * Symbols + 13 + 20, Width)
+      end,
+      [{list_to_binary(lists:duplicate(3, 200)), 1 + 2 + 3 + 1},
+       {list_to_binary(lists:duplicate(2, 200)), 1 + 4 + 1},
+       {list_to_binary(lists:duplicate(40, 200)), 1 + 2 + 40 + 1},
+       %% in the middle of an ASCII text the closing pair has to stand too
+       {<<"abc", (list_to_binary(lists:duplicate(4, 200)))/binary, "abc">>, 1 + 8 + 6 + 1},
+       {<<"abc", (list_to_binary(lists:duplicate(5, 200)))/binary, "abc">>, 1 + 3 + 2 + 5 + 2 + 3 + 1}]).
+
 the_high_characters_are_lifted_by_fnc4(_Config) ->
     {_, _, Bitmap, _} = code128:encode(<<196>>),
     ?assertEqual(<<0:10, 2#11010010000:11, 2#10111101110:11, 2#10110001000:11,
@@ -249,9 +270,9 @@ accepted() ->
 %% modules each, thirteen for the stop pattern, and the quiet zone of ten
 %% modules on each hand.
 latin_1() ->
-    [{<<196,214,220>>, 11 * (1 + 6 + 1) + 13 + 20},
+    [{<<196,214,220>>, 11 * (1 + 5 + 1) + 13 + 20},
      {<<"Preis: 12,95 ", 252>>, 11 * (1 + 15 + 1) + 13 + 20},
-     {<<160,161,162,163,164,165>>, 11 * (1 + 12 + 1) + 13 + 20},
+     {<<160,161,162,163,164,165>>, 11 * (1 + 8 + 1) + 13 + 20},
      %% the characters 128..223, which set A reaches too: the coder opens
      %% there and does not pay for a switch of the set
      {<<128,159>>, 11 * (1 + 4 + 1) + 13 + 20},

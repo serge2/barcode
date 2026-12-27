@@ -170,8 +170,16 @@ loop(Mode, [Ch | Rest] = Chars, Values, BinAcc) when Mode == ?MODE_A; Mode == ?M
         _ ->
             case high_value(Ch, Mode) of
                 {ok, Fnc4Value, Value} ->
-                    loop(Mode, Rest, [Value, Fnc4Value | Values],
-                         <<BinAcc/bits, (translate(Fnc4Value)):11, (translate(Value)):11>>);
+                    Run = high_run(Chars, Mode),
+                    After = lists:nthtail(length(Run) - 1, Rest),
+                    case length(Run) >= latch_need(After) of
+                        true ->
+                            {Bits, Vals} = latch(Run, Fnc4Value, After),
+                            loop(Mode, After, Vals ++ Values, <<BinAcc/bits, Bits/bits>>);
+                        false ->
+                            loop(Mode, Rest, [Value, Fnc4Value | Values],
+                                 <<BinAcc/bits, (translate(Fnc4Value)):11, (translate(Value)):11>>)
+                    end;
                 error ->
                     case value(Ch, mode_charset(Mode)) of
                         {ok, Value} ->
@@ -255,6 +263,44 @@ high_value(_Ch, _Mode) ->
 
 fnc4_value(?MODE_A) -> ?VALUE_FNC4_A;
 fnc4_value(?MODE_B) -> ?VALUE_FNC4_B.
+
+%% A run of characters of the upper half can be lifted one by one, FNC4 before
+%% every one of them, or once for all of them: the symbology says that two FNC4
+%% in a row add 128 to the value of every following character until the next
+%% pair of them or the end of the symbol (4.3.4.2 d)).  The pair is worth its
+%% price only when the run is long enough to pay for it — three characters at
+%% the end of the text, where nothing closes the latch, five in the middle,
+%% where the closing pair has to stand as well.
+high_run(Chars, Mode) -> high_run(Chars, Mode, []).
+high_run([Ch | Rest], Mode, Acc) when is_integer(Ch) ->
+    case value(Ch - 128, mode_charset(Mode)) of
+        {ok, Value} -> high_run(Rest, Mode, [Value | Acc]);
+        error -> lists:reverse(Acc)
+    end;
+high_run(_Chars, _Mode, Acc) -> lists:reverse(Acc).
+
+latch_need([]) -> 3;
+latch_need(_Chars) -> 5.
+
+%% The latched run: the pair which opens it, the characters the set reads 128
+%% lower, and the pair which closes it when the text goes on.
+latch(Run, Fnc4Value, []) ->
+    {latch_bits(Run, Fnc4Value, false),
+     lists:reverse(Run) ++ [Fnc4Value, Fnc4Value]};
+latch(Run, Fnc4Value, _Rest) ->
+    {latch_bits(Run, Fnc4Value, true),
+     [Fnc4Value, Fnc4Value] ++ lists:reverse(Run) ++ [Fnc4Value, Fnc4Value]}.
+
+latch_bits(Run, Fnc4Value, Closed) ->
+    Fnc4 = translate(Fnc4Value),
+    Opened = <<Fnc4:11, Fnc4:11>>,
+    Bits = lists:foldl(fun(Value, Acc) ->
+                              <<Acc/bits, (translate(Value)):11>>
+                      end, Opened, Run),
+    case Closed of
+        true -> <<Bits/bits, Fnc4:11, Fnc4:11>>;
+        false -> Bits
+    end.
 
 %% The symbol which moves the text to another code set: either the switch of
 %% the set, which stands for the rest of the text, or Shift, which moves the

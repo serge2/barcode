@@ -918,8 +918,12 @@ The text of a code 128 is read as ISO/IEC 8859-1, one byte per character, which
 is what the symbology reaches: its code sets carry the 128 characters of ASCII,
 DEL included, and the extension symbol FNC4 lifts the character which follows it
 into the upper half of Latin-1 — the whole of it, 128..255.  The coder inserts
-that symbol itself, one per character above 127, and chooses the code set which
-reaches the character: set B reads the 160..255 of it, set A the 128..223.  Only
+that symbol itself, and chooses the code set which reaches the character: set B
+reads the 160..255 of it, set A the 128..223.  A single FNC4 lifts the one
+character after it; two of them in a row lift every character which follows,
+until the next pair of them, and the coder takes that way for a run of three
+high characters at the end of the text or five anywhere else, where the pair
+pays for itself.  Only
 a text which is not a binary, or an empty one, has no symbol of its own; the
 coder answers with `incorrect_text` for those.  The face of the decorator draws
 the characters of the upper half as well; the controls 128..159 have no glyph
