@@ -890,7 +890,8 @@ digits, letters, punctuation and accents — on one baseline.  A character the
 face has no glyph for, a control character of the code, is left out, and a
 text made only of them leaves the bars alone.  The height of the text follows
 the band its glyphs cover, so a `p` or a comma grows the line downward and
-nothing else.
+nothing else; the text never grows past half the height of the bars, which a
+symbol of one or two characters would otherwise ask for.
 
 The coder also picks the code set on its own, and a run of digits is taken by
 set C, which carries two of them in one character: four digits in a row or more

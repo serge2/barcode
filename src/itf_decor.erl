@@ -6,7 +6,10 @@
 %% colors a caller asks for, with the human readable digits written under it.
 %%
 %% The text is drawn in the OCR-B face the EAN decorators use, spread across
-%% the width the bars occupy, one size for every character of it.  The standard
+%% the width the bars occupy, one size for every character of it.  The room a
+%% group of characters has bounds the text from above only: a symbol of two
+%% characters has a wide room and no right to a giant glyph, so the engine also
+%% keeps the text under half the height of the bars.  The standard
 %% leaves the human readable interpretation of this symbology to the
 %% application, so the engine only asks whether it is wanted at all.
 %%
@@ -46,7 +49,7 @@ paint({Width, 1, Bitmap, Info}, Options) ->
     Bearer = BearerModules * Scale,
     Columns = bearer_columns(Bitmap, Info),
     Text = maps:get(text, Info, undefined),
-    TextRows = text_rows(Text, Bitmap, Scale, O, ImageWidth, Columns),
+    TextRows = text_rows(Text, Bitmap, Scale, O, ImageWidth, Columns, BarHeight div 2),
     TextHeight = length(TextRows),
     Gap = case TextRows of
               [] -> 0;
@@ -161,10 +164,10 @@ color_bytes({R, G, B}) ->
 %% character of a code 128, say — is left out, and a text made only of them
 %% leaves the bars alone.
 -spec text_rows(binary() | undefined, bitstring(), pos_integer(), map(),
-                pos_integer(), non_neg_integer()) -> [iolist()].
-text_rows(undefined, _Bitmap, _Scale, _O, _ImageWidth, _BearerModules) ->
+                pos_integer(), non_neg_integer(), pos_integer()) -> [iolist()].
+text_rows(undefined, _Bitmap, _Scale, _O, _ImageWidth, _BearerModules, _MaxHeight) ->
     [];
-text_rows(Text, Bitmap, Scale, O, ImageWidth, BearerModules) ->
+text_rows(Text, Bitmap, Scale, O, ImageWidth, BearerModules, MaxHeight) ->
     Chars = [C || C <- binary_to_list(Text), ocrb_font:index(C) =/= error],
     case maps:get(hri, O) of
         false ->
@@ -173,7 +176,7 @@ text_rows(Text, Bitmap, Scale, O, ImageWidth, BearerModules) ->
             [];
         true ->
             Span = text_span(Bitmap, Scale, BearerModules),
-            {W, H} = ocrb_text:fit_size([{bars, Chars}], #{bars => Span}),
+            {W, H} = ocrb_text:fit_size([{bars, Chars}], #{bars => Span}, MaxHeight),
             Placements = spread(Chars, Span, W),
             Glyphs = ocrb_text:glyphs(Placements, W, H),
             [blend_row(ocrb_text:row(R, Placements, W, Glyphs, ImageWidth),

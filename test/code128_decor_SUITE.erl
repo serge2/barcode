@@ -13,11 +13,13 @@
 -export([picture_size/1,
          the_bars_are_the_symbol/1,
          the_digits_stand_under_the_bars/1,
+         the_text_is_never_taller_than_the_bars/1,
          a_text_of_letters_is_drawn/1,
          a_text_of_control_characters_leaves_the_bars_alone/1]).
 
 -spec all() -> [atom()].
 all() -> [picture_size,
+          the_text_is_never_taller_than_the_bars,
           the_bars_are_the_symbol,
           the_digits_stand_under_the_bars,
           a_text_of_letters_is_drawn,
@@ -98,6 +100,18 @@ a_text_of_letters_is_drawn(_Config) ->
                 X <- lists:seq(0, ImageWidth - 1),
                 binary:at(Samples, (Y * ImageWidth + X) * 3) < 128],
     ?assert(Ink =/=[]).
+
+%% The size of the text follows the room its characters have, but a symbol of
+%% one or two of them has a wide room and no right to a giant glyph: the band
+%% of the text stays under half the height of the bars.
+the_text_is_never_taller_than_the_bars(_Config) ->
+    Scale = 4,
+    BarHeight = 20 * Scale,
+    lists:foreach(fun(Text) ->
+        {_, Plain, _} = paint(Text, #{scale => Scale, bar_height => 20}),
+        {_, WithText, _} = paint(Text, #{scale => Scale, bar_height => 20, hri => true}),
+        ?assert(WithText - Plain =< BarHeight div 2 + Scale)
+    end, [<<"A">>, <<128, 159, 160, 255>>, <<"0123456789">>]).
 
 a_text_of_control_characters_leaves_the_bars_alone(_Config) ->
     Scale = 4,
