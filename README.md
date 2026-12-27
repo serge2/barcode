@@ -831,8 +831,12 @@ from the digits as they were given, before the padding: `<<"1">>` becomes
 `17`, `<<"12">>` becomes `0123`.  `itf_14` takes a GTIN-14 and checks its
 last digit, the modulo 10 of GS1 7.9 that closes an EAN or a UPC as well; a
 number that does not close answers with `{invalid_check_digit, Text}`.  The
-same arithmetic lives in `check_digit`, and `check_digit:compute/1` gives the
-digit a number is missing.
+arithmetic of GS1 7.9 lives in `check_digit` once, and every coder that needs
+it — EAN-13, EAN-8, UPC-A and the two `crc` members of the 2 of 5 family —
+calls `check_digit:compute/1` for the digit a number is missing.  The check
+character of a code 128 is another arithmetic, modulo 103, and the check
+digits of the supplementary EAN-2 and EAN-5 a third one; those stay in their
+own coders.
 
 Both members of the family keep one ratio of wide to narrow through the whole
 symbol — a narrow element is one module, a wide one three, the start and the

@@ -62,7 +62,7 @@ encode(Text) ->
     12 == length(Chars) orelse error(incorrect_text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
     Values = [value(C, ?CHARSET) || C <- Chars],
-    Check = calc_check_sum(Values),
+    Check = check_digit:compute(Values),
     [FirstValue | RestValues] = Values,
     H1CodesSchema = half1_schema(FirstValue),
     % The check digit closes the row of digits to draw: the first one only
@@ -89,14 +89,6 @@ h2_loop([], BinAcc) ->
     add_quiet_zone(<<BinAcc/bits, ?STOP/bits>>, ?QUIET_ZONE_LEFT, ?QUIET_ZONE_RIGHT).
 
 
--spec calc_check_sum(Values :: list(non_neg_integer())) -> CheckSum :: non_neg_integer().
-calc_check_sum(Values) ->
-    % The weights alternate 1 and 3 so that the last data digit gets a weight
-    % of 3; with twelve data digits the first one therefore gets a weight of 1.
-    {_, Sum} = lists:foldl(fun(Value, {Odd, Sum}) ->
-                                  {not Odd, Sum + if Odd -> Value * 3; true -> Value end}
-                           end, {false, 0}, Values),
-    (10 - Sum rem 10) rem 10.
 
 
 -spec value(Char :: integer(), CharSet :: list(integer())) -> Value :: non_neg_integer().

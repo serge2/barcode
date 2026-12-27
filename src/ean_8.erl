@@ -44,7 +44,7 @@ encode(Text) ->
     7 == length(Chars) orelse error(incorrect_text),
     lists:all(fun(Ch) -> is_member(Ch, ?CHARSET) end, Chars) orelse error(incorrect_text),
     Values = [value(C, ?CHARSET) || C <- Chars],
-    Check = calc_check_sum(Values),
+    Check = check_digit:compute(Values),
     % The check digit closes the row of digits to draw: every one of them,
     % check included, becomes the bars.
     Bitstring = h1_loop(Values ++ [Check], ?START, 1),
@@ -66,13 +66,6 @@ h2_loop([V | Rest], BinAcc) ->
 h2_loop([], BinAcc) ->
     add_quiet_zone(<<BinAcc/bits, ?STOP/bits>>, ?QUIET_ZONE_SIZE).
 
-
--spec calc_check_sum(Values :: list(non_neg_integer())) -> CheckSum :: non_neg_integer().
-calc_check_sum(Values) ->
-    {_, Sum} = lists:foldl(fun(Value, {Odd, Sum}) ->
-                                  {not Odd, Sum + if Odd -> Value * 3; true -> Value end}
-                           end, {true, 0}, Values),
-    (10 - Sum rem 10) rem 10.
 
 
 -spec value(Char :: integer(), CharSet :: list(integer())) -> Value :: non_neg_integer().
