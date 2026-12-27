@@ -15,7 +15,7 @@ and can be set by you explicitly.
 
 | code            | what it accepts                        |
 |-----------------|----------------------------------------|
-| `code128`       | any ASCII text, control chars included |
+| `code128`       | any Latin-1 text, control chars included |
 | `upc_a`         | 11 digits, the check digit is added    |
 | `ean13`         | 12 digits, the check digit is added    |
 | `ean8`          | 7 digits, the check digit is added     |
@@ -903,6 +903,23 @@ ok
 | a code 128, bars only | the same with its digits | the whole text it carries |
 |-----------------------|--------------------------|---------------------------|
 | ![plain](docs/code128_decor_default.png) | ![digits](docs/code128_decor_digits.png) | ![text](docs/code128_decor_text.png) |
+
+The text of a code 128 is read as ISO/IEC 8859-1, one byte per character, which
+is what the symbology reaches: its code sets carry the 128 characters of ASCII,
+and the extension symbol FNC4 lifts the character which follows it into the
+upper half of Latin-1.  The coder inserts that symbol itself, one per character
+above 127, and chooses the code set which reaches the character — set B for the
+printable 160..255, set A for the controls between 128 and 159.  The face of the
+decorator draws those characters as well.
+
+```erlang
+1> code128:encode(<<"Preis: 12,95 ", 252>>).
+{220,1,<<0,52,...>>,#{text => <<"Preis: 12,95 ", 252>>}}
+```
+
+| a code 128 of Latin-1 text |
+|----------------------------|
+| ![latin-1](docs/code128_decor_latin1.png) |
 
 ## The ECI numbers
 

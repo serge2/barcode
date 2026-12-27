@@ -14,12 +14,14 @@
 
 -export([symbol_shape/1,
          the_text_of_the_symbol/1,
-         incorrect_text/1]).
+         incorrect_text/1,
+         the_latin_1_of_the_symbol/1]).
 
 -spec all() -> [atom()].
 all() -> [symbol_shape,
           the_text_of_the_symbol,
-          incorrect_text].
+          incorrect_text,
+          the_latin_1_of_the_symbol].
 
 -spec suite() -> [[]].
 suite() -> [].
@@ -69,13 +71,31 @@ the_text_of_the_symbol(_Config) ->
       end,
       accepted()).
 
-%% A text the symbology does not take is refused: the coder does not quietly
-%% encode something that looks like the code but says something else.  Here
-%% the codepoint is outside the 0..127 charset of the code, and a charlist is
-%% refused as well, since the map would carry a list instead of text.
+%% The only text the coder refuses is one it cannot read at all: a charlist,
+%% since the map would carry a list instead of text.  Every byte of Latin-1 is
+%% a character of the symbology, the upper half through FNC4.
 incorrect_text(_Config) ->
-    ?assertException(error, incorrect_text, code128:encode(unicode:characters_to_binary([1060]))),
     ?assertException(error, incorrect_text, code128:encode("Hello, world!")).
+
+%% The upper half of Latin-1 is reached with FNC4, which costs one symbol per
+%% character: the width of a symbol of high characters grows by the eleven
+%% modules of that symbol over the width of the same text in ASCII.  The start,
+%% the check character and the stop are counted once, as the symbology gives
+%% them.  The text
+%% of the map comes back byte for byte, the coder having read the binary as
+%% Latin-1 and not as UTF-8.
+the_latin_1_of_the_symbol(_Config) ->
+    lists:foreach(
+      fun({Text, Width}) ->
+              {ReportedWidth, 1, Bitmap, Info} = code128:encode(Text),
+              ?assertEqual({Width, bit_size(Bitmap)}, {ReportedWidth, ReportedWidth}),
+              ?assertEqual(Text, maps:get(text, Info))
+      end,
+      latin_1()),
+    %% the same letters as ASCII, plus one FNC4 per high character
+    {AsciiWidth, _, _, _} = code128:encode(<<"AOu">>),
+    {HighWidth, _, _, _} = code128:encode(<<196,214,220>>),
+    ?assertEqual(AsciiWidth + 3 * 11, HighWidth).
 
 %%%===================================================================
 %%% The texts of this coder
@@ -84,3 +104,12 @@ incorrect_text(_Config) ->
 %% {Text, Width}.
 accepted() ->
     [{<<"Hello, world!">>, 198}].
+
+%% Texts of the upper half of Latin-1 and their widths: a start, the FNC4 and
+%% the character of every letter, the check character and a stop of eleven
+%% modules each, thirteen for the stop pattern, and the quiet zone of ten
+%% modules on each hand.
+latin_1() ->
+    [{<<196,214,220>>, 11 * (1 + 6 + 1) + 13 + 20},
+     {<<"Preis: 12,95 ", 252>>, 11 * (1 + 15 + 1) + 13 + 20},
+     {<<160,161,162,163,164,165>>, 11 * (1 + 12 + 1) + 13 + 20}].

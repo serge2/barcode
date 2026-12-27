@@ -35,6 +35,12 @@
         }).
 
 -define(VALUE_CODE_A, 101).
+%% FNC4 is the symbol that lifts the data character which follows it into the
+%% upper half of Latin-1: the character is read as the code set reads it and
+%% 128 is added to it.  It is named by the value the other code set would have
+%% used at that place, 100 in set A and 101 in set B.
+-define(VALUE_FNC4_A, 100).
+-define(VALUE_FNC4_B, 101).
 -define(VALUE_CODE_B, 100).
 -define(VALUE_CODE_C, 99).
 -define(VALUE_START_A, 103).
@@ -57,15 +63,17 @@
 
 %% The coder answers with one row of modules and the text it encoded; the
 %% height, the colors and the human readable text are the business of
-%% `code128_decor'.
+%% `code128_decor'.  The bytes of the text are read as ISO/IEC 8859-1 — the
+%% Latin-1 code points, not UTF-8 — because that is the character set the
+%% symbology reaches: the code sets carry the 128 characters of ASCII, and
+%% FNC4 lifts the character which follows it into the upper half of Latin-1.
 -spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
   Text :: binary(), Width :: pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
 encode(Text) when not is_binary(Text) ->
     error(incorrect_text);
 encode(Text) ->
-    Chars = string:to_graphemes(Text),
-    lists:all(fun(Ch) -> Ch >= 0 andalso Ch =< 127 end, Chars) orelse error(incorrect_text),
+    Chars = binary_to_list(Text),
     Mode = choose_start_mode(Chars),
     Start = start_code(Mode),
     StartValue = start_value(Mode),
@@ -81,15 +89,18 @@ loop(Mode, [Ch | Rest] = Chars, Values, BinAcc) when Mode == ?MODE_A; Mode == ?M
             Value = code_set_value(?MODE_C),
             loop(?MODE_C, Chars, [Value | Values], <<BinAcc/bits, CodeSet/bits>>);
         _ ->
-            case value(Ch, mode_charset(Mode)) of
-                {ok, Value} ->
-                    Code = translate(Value),
-                    loop(Mode, Rest, [Value | Values], <<BinAcc/bits, Code:11>>);
+            case high_value(Ch, Mode) of
+                {ok, Fnc4Value, Value} ->
+                    loop(Mode, Rest, [Value, Fnc4Value | Values],
+                         <<BinAcc/bits, (translate(Fnc4Value)):11, (translate(Value)):11>>);
                 error ->
-                    NextMode = choose_next_mode(Mode, Chars),
-                    CodeSet = code_set(NextMode),
-                    Value = code_set_value(NextMode),
-                    loop(NextMode, Chars, [Value | Values], <<BinAcc/bits, CodeSet/bits>>)
+                    case value(Ch, mode_charset(Mode)) of
+                        {ok, Value} ->
+                            Code = translate(Value),
+                            loop(Mode, Rest, [Value | Values], <<BinAcc/bits, Code:11>>);
+                        error ->
+                            switch_mode(Mode, Chars, Values, BinAcc)
+                    end
             end
     end;
 
@@ -100,17 +111,11 @@ loop(?MODE_C, [Ch1, Ch2 | Rest] = Chars, Values, BinAcc) ->
             Code = translate(Value),
             loop(?MODE_C, Rest, [Value | Values], <<BinAcc/bits, Code:11>>);
         _ ->
-            NextMode = choose_next_mode(?MODE_C, Chars),
-            CodeSet = code_set(NextMode),
-            Value = code_set_value(NextMode),
-            loop(NextMode, Chars, [Value | Values], <<BinAcc/bits, CodeSet/bits>>)
+            switch_mode(?MODE_C, Chars, Values, BinAcc)
     end;
 
 loop(?MODE_C, [_] = Chars, Values, BinAcc) ->
-    NextMode = choose_next_mode(?MODE_C, Chars),
-    CodeSet = code_set(NextMode),
-    Value = code_set_value(NextMode),
-    loop(NextMode, Chars, [Value | Values], <<BinAcc/bits, CodeSet/bits>>);
+    switch_mode(?MODE_C, Chars, Values, BinAcc);
 
 loop(_, [], Values, BinAcc) ->
     CheckSum = calc_check_sum(lists:reverse(Values)),
@@ -119,6 +124,11 @@ loop(_, [], Values, BinAcc) ->
 
 
 
+%% The code set the symbol starts in.  A text opening on a character of the
+%% upper half of Latin-1 opens in the set that reaches it: set B for the
+%% printable half from 160 up, set A for the controls between 128 and 159.
+choose_start_mode([Ch | _]) when Ch >= 160 -> ?MODE_B;
+choose_start_mode([Ch | _]) when Ch >= 128 -> ?MODE_A;
 choose_start_mode(Chars) ->
     Length = length(Chars),
     DigitsNum = calc_chars(Chars, ?CHARSET_C),
@@ -138,6 +148,26 @@ choose_next_mode(?MODE_C, Chars) ->
     ModBCharsNum = calc_chars(Chars, ?CHARSET_B),
     if ModBCharsNum >= ModACharsNum -> ?MODE_B; true -> ?MODE_A end.
 
+
+%% The pair of symbols which lifts a character into the upper half of Latin-1:
+%% FNC4 and the data character the code set reads 128 lower.  Set A reaches
+%% 128..223 this way, set B the printable 160..255; a character outside the
+%% reach of the current set is left to the other one.
+-spec high_value(non_neg_integer(), pos_integer()) ->
+        {ok, pos_integer(), non_neg_integer()} | error.
+high_value(Ch, ?MODE_A) when Ch >= 128, Ch =< 223 ->
+    {ok, ?VALUE_FNC4_A, Ch - 128};
+high_value(Ch, ?MODE_B) when Ch >= 160, Ch =< 255 ->
+    {ok, ?VALUE_FNC4_B, Ch - 160};
+high_value(_Ch, _Mode) ->
+    error.
+
+%% The symbol which moves the rest of the text to another code set.
+switch_mode(Mode, Chars, Values, BinAcc) ->
+    NextMode = choose_next_mode(Mode, Chars),
+    CodeSet = code_set(NextMode),
+    Value = code_set_value(NextMode),
+    loop(NextMode, Chars, [Value | Values], <<BinAcc/bits, CodeSet/bits>>).
 
 -spec is_mode_c_optimal(Chars :: list(integer())) -> boolean().
 is_mode_c_optimal(Chars) ->
