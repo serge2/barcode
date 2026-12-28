@@ -16,16 +16,27 @@ rows back out of the strip and crops a line of text to the band its glyphs
 actually cover.
 
 The font is "OCR-B" by Raisty, licensed under the SIL Open Font License 1.1
-(see LICENSE-OCR-B in the repository root).  The font file itself is not part
-of this repository, so point the script at your own copy:
+(see LICENSE-OCR-B in the repository root).  The official font files come with
+the repository as a zip, and the script reads the TrueType face out of it, so
+a plain run regenerates the masters of this repository:
 
-    python3 scripts/ocrb_font.py [font.ttf] [output.png]
+    python3 scripts/ocrb_font.py
 
-The defaults are font tmp/ocrb/font/OCR-B.ttf and output priv/ocrb_font.png.
-An inverted preview is written to tmp/ for a quick visual check.
+The defaults are font font/OCR-B.zip and output priv/ocrb_font.png.  Either
+may be named on the command line, and a font may be a .zip, a .ttf or an
+.otf:
+
+    python3 scripts/ocrb_font.py [font.zip|font.ttf] [output.png]
+
+An inverted preview is written to tmp/ for a quick visual check.  The library
+does not need the script to run: priv/ocrb_font.png is part of the repository,
+and the script is there for whoever wants to see how the masters were made or
+to change a glyph.
 """
+import io
 import os
 import sys
+import zipfile
 from PIL import Image, ImageFont, ImageDraw
 
 CELL_W = 57          # monospace cell width, the glyph advance
@@ -52,9 +63,23 @@ def glyphs():
             + [chr(c) for c in range(0xA0, 0x100) if c != 0xAD])
 
 
+def load_font(path):
+    """The face to render: a .ttf, an .otf, or the TrueType face of a zip.
+
+    The repository ships the official font as a zip, so the zip is opened in
+    memory and its .ttf is handed to the renderer; nothing is unpacked to disk.
+    """
+    if path.lower().endswith(".zip"):
+        with zipfile.ZipFile(path) as archive:
+            name = next(n for n in archive.namelist()
+                        if n.lower().endswith(".ttf"))
+            return ImageFont.truetype(io.BytesIO(archive.read(name)), SIZE)
+    return ImageFont.truetype(path, SIZE)
+
+
 def render(font_path):
     """One CELL_W x CELL_H cell per glyph, its baseline on row BASELINE."""
-    font = ImageFont.truetype(font_path, SIZE)
+    font = load_font(font_path)
     cells = []
     for ch in glyphs():
         if ch.strip() == "":
@@ -91,7 +116,7 @@ def strip(cells):
 
 def main(argv):
     font_path = argv[1] if len(argv) > 1 \
-        else os.path.join(REPO, "tmp/ocrb/font/OCR-B.ttf")
+        else os.path.join(REPO, "font/OCR-B.zip")
     out_path = argv[2] if len(argv) > 2 \
         else os.path.join(REPO, "priv/ocrb_font.png")
 

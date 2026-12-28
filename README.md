@@ -413,13 +413,23 @@ rebar3 dialyzer                     # type warnings
 ## Testing
 
 ```sh
-rebar3 ct                           # 189 Common Test cases across all modules
+rebar3 ct                           # 191 Common Test cases across all modules
 rebar3 cover                        # run the suites and report coverage (min 80%)
 rebar3 ct --suite=code128_SUITE     # one suite; add --suite=code128_decor_SUITE for another
 ```
 
 When dependencies are already cached, prefix with `REBAR_OFFLINE=1`.
 
+## Fonts
+
+The human-readable text is drawn from a PNG strip of glyph images, `priv/ocrb_font.png`, not from a system font — so a symbol looks the same on every machine. The strip is generated from the OCR-B font and is part of the repository, nothing has to be generated to build or run the library.
+
+The official font ("OCR-B" by Raisty, SIL OFL 1.1, see [LICENSE-OCR-B](LICENSE-OCR-B)) is kept in `font/OCR-B.zip`, and `scripts/ocrb_font.py` renders the strip from it — Python 3 and Pillow:
+
+```sh
+python3 scripts/ocrb_font.py                     # font/OCR-B.zip -> priv/ocrb_font.png
+```
+
 ## License
 
-MIT — see [LICENSE](LICENSE). Human-readable text uses embedded OCR-B glyphs from "OCR-B" by Raisty, licensed under the SIL Open Font License 1.1 — see [LICENSE-OCR-B](LICENSE-OCR-B).
+MIT — see [LICENSE](LICENSE). Human-readable text uses embedded OCR-B glyphs from "OCR-B" by Raisty, licensed under the SIL Open Font License 1.1 — see [LICENSE-OCR-B](LICENSE-OCR-B); the font files are in [font/OCR-B.zip](font/OCR-B.zip).
