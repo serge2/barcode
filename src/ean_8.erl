@@ -36,9 +36,12 @@
           0:?QUIET_ZONE_SIZE>>).
 
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
-  Text :: binary(), Width::pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+-type symbol() :: #{width => pos_integer(),
+                    height => pos_integer(),
+                    bitmap => bitstring(),
+                    info => map()}.
+
+-spec encode(Text) -> symbol() | no_return() when Text :: binary().
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     7 == length(Chars) orelse error(incorrect_text),
@@ -49,8 +52,8 @@ encode(Text) ->
     % check included, becomes the bars.
     Bitstring = h1_loop(Values ++ [Check], ?START, 1),
     Width = bit_size(Bitstring),
-    {Width, 2, <<Bitstring/bits, ?GUARD_ROW/bits>>,
-     #{text => <<Text/bits, (integer_to_binary(Check))/bits>>}}.
+    #{width => Width, height => 2, bitmap => <<Bitstring/bits, ?GUARD_ROW/bits>>,
+      info => #{text => <<Text/bits, (integer_to_binary(Check))/bits>>}}.
 
 h1_loop([V | Rest], BinAcc, I) when I =< 4 ->
     Code = translate(V, l),

@@ -31,7 +31,8 @@ The usual call is three steps:
 
 ```erlang
 1> Symbol = code128:encode(<<"Order 12345">>).
-{165,1,<<0,52,...>>,#{text => <<"Order 12345">>, symbology_identifier => "]C0"}}
+#{width => 165,height => 1,bitmap => <<0,52,...>>,
+  info => #{text => <<"Order 12345">>,symbology_identifier => "]C0"}}
 2> {W, H, RGB} = code128_decor:paint(Symbol, #{scale => 4, hri => true}).
 {660,181,<<...>>}
 3> png:save_rgb("code128.png", W, H, RGB).
@@ -39,7 +40,7 @@ ok
 ```
 
 - `encode/1` uses all defaults; `encode/2` takes an options map. `qrcode` and `pdf417` return a **list** of symbols (one per symbol of a set); all other encoders return one symbol.
-- A symbol is `{Width, Height, Bitmap, Info}`: dimensions in modules, `Bitmap` is a bitstring with `1` = dark module, `Info` is a map of what the encoder settled on. Decorators read `Info` (for example `text` for human-readable text); they never change the module pattern.
+- A symbol is a map `#{width, height, bitmap, info}`: dimensions in modules, `bitmap` is a bitstring with `1` = dark module, `info` is a map of what the encoder settled on. Decorators read `info` (for example `text` for human-readable text); they never change the module pattern. A symbol without these four keys is refused with `{invalid_symbol, ...}`.
 - `Decorator:paint(Symbol, Options)` returns `{PixelWidth, PixelHeight, Samples}` — 3 RGB bytes per pixel, rows in order. Write it with `png:save_rgb/4`, or get the PNG binary with `png:rgb_to_png/3`. To write the raw module bitmap as a 1-bit PNG, use `png:save/6` (`png:save("qr.png", W, H, B, grayscale, 1)`).
 - Unknown or out-of-range option keys and values **raise errors** instead of falling back to defaults; see [Errors](#errors).
 
@@ -47,7 +48,7 @@ ok
 
 ### QRCode
 
-Encoder `qrcode`, decorator `qr_decor`. `Info` contains `version`, `ecc_level`, `mask`, `size` (with quiet zone), `modules` (without), `quiet_zone`, `ecc_spec`, and `recovery` — the number of modules the error correction can restore, i.e. the budget for a logo.
+Encoder `qrcode`, decorator `qr_decor`. `info` contains `version`, `ecc_level`, `mask`, `size` (with quiet zone), `modules` (without), `quiet_zone`, `ecc_spec`, and `recovery` — the number of modules the error correction can restore, i.e. the budget for a logo.
 
 #### Encoder Options
 
@@ -55,7 +56,7 @@ Encoder `qrcode`, decorator `qr_decor`. `Info` contains `version`, `ecc_level`, 
 |---|---|---|---|
 | `ecc_level` | `l` (~7%), `m` (~15%), `q` (~25%), `h` (~30%) | `h` | Smallest version that fits the chosen level |
 | `version` | `1..40` | smallest that fits | Never enlarged silently; explicit size + level must fit |
-| `quiet_zone_size` | `0..` modules | `4` | Standard minimum is 4 |
+| `quiet_zone` | `0..` modules | `4` | Standard minimum is 4 |
 | `structured` | `true`, `false` | `false` | Splits a long message into a set; requires `version` |
 | `format` | `none`, `gs1`, `{aim, Indicator}` | `none` | `Indicator` is `0..99` or an ASCII letter code (`$A`); GS1/AIM input uses GS (`29`) between fields |
 | `eci` | `0..16777215` | `3` (ISO/IEC 8859-1) | Use `26` for UTF-8; bytes must already be in that encoding |
@@ -130,7 +131,7 @@ Real message/ECC cases (module bitmaps, upscaled for visibility):
 
 ### PDF417
 
-Encoder `pdf417`, decorator `pdf417_decor`. Returns a list of one or more symbols. `Info` contains `rows`, `columns`, `ecc_level`, `row_height`, `quiet_zone`, `data`, `ecc`, and `recovery` (codewords the error correction can restore).
+Encoder `pdf417`, decorator `pdf417_decor`. Returns a list of one or more symbols. `info` contains `rows`, `columns`, `ecc_level`, `row_height`, `quiet_zone`, `data`, `ecc`, and `recovery` (codewords the error correction can restore).
 
 #### Encoder Options
 
@@ -185,14 +186,14 @@ ok
 
 ### Code128
 
-Encoder `code128`, decorator `code128_decor`. `Info` contains `text` (the decoded payload, without the check character) and `symbology_identifier` (`"]C0"`, `"]C1"` or `"]C2"`). Code sets A/B/C, SHIFT, FNC4 (single-character lift and two-FNC4 latch) and the mod-103 check character are selected automatically; runs of ≥4 digits use Code C.
+Encoder `code128`, decorator `code128_decor`. `info` contains `text` (the decoded payload, without the check character) and `symbology_identifier` (`"]C0"`, `"]C1"` or `"]C2"`). Code sets A/B/C, SHIFT, FNC4 (single-character lift and two-FNC4 latch) and the mod-103 check character are selected automatically; runs of ≥4 digits use Code C.
 
 #### Encoder Options
 
 | Option | Values | Default | Notes |
 |---|---|---|---|
 | `format` | `none`, `gs1`, `{aim, Indicator}` | `none` | `Indicator` is two digits or one Latin letter, e.g. `<<"37">>` or `<<"A">>` |
-| `quiet_zone_size` | `10..` modules | `10` | Standard minimum is 10; smaller values are refused |
+| `quiet_zone` | `10..` modules | `10` | Standard minimum is 10; smaller values are refused |
 
 Input is a non-empty binary interpreted as ISO/IEC 8859-1: byte `0` is valid, and bytes `128..255` are encoded via FNC4. With `format => gs1` only bytes `0..127` are allowed (GS `29` separates fields and is encoded as FNC1); higher bytes raise `{invalid_character, Byte}`. With `{aim, Indicator}` FNC1 takes the second position and Latin-1 bytes remain available; an invalid indicator raises `{invalid_indicator, Ind}`. Empty input or a non-binary raises `incorrect_text`, empty GS1 fields raise `{invalid_message, empty_field}`.
 
@@ -241,7 +242,7 @@ ok
 
 #### Encoder Options
 
-None: `ean_13`, `ean_8`, `upc_a`, `ean_2`, `ean_5` take `encode/1` only. Each takes a binary of digits and returns `{Width, 2, Bitmap, #{text => FullDigits}}` for the main codes (two rows: body + guard columns), or `{Width, 1, Bitmap, #{text => Digits}}` for the add-ons. Invalid length or a non-digit raises `incorrect_text`.
+None: `ean_13`, `ean_8`, `upc_a`, `ean_2`, `ean_5` take `encode/1` only. Each takes a binary of digits and returns a symbol with `height => 2` and `info => #{text => FullDigits}` for the main codes (two rows: body + guard columns), or `height => 1` and `info => #{text => Digits}` for the add-ons. Invalid length or a non-digit raises `incorrect_text`.
 
 | Code | Input | Check digit |
 |---|---|---|
@@ -294,9 +295,9 @@ ok
 
 #### Encoder Options
 
-None: all five encoders take `encode/1` only, return `{Width, 1, Bitmap, Info}` (one row of modules), and accept a non-empty binary of digits; other input raises `incorrect_text`. Narrow bar = 1 module, wide bar = 3 modules throughout.
+None: all five encoders take `encode/1` only, return a symbol with `height => 1` (one row of modules), and accept a non-empty binary of digits; other input raises `incorrect_text`. Narrow bar = 1 module, wide bar = 3 modules throughout.
 
-| Code | Input rules | `Info` |
+| Code | Input rules | `info` |
 |---|---|---|
 | `std_2_of_5` | digits, any length | `text` |
 | `std_2_of_5_crc` | digits; appends mod-10 check digit | `text` (with check digit) |
@@ -355,7 +356,7 @@ All decorators return `{W, H, Samples}` with `byte_size(Samples) = W * H * 3`.
 
 ### Errors
 
-Invalid options fail fast with `{error, {invalid_option, Key, Value}}` (or `{invalid_option, Option}` in `code128`, `{invalid_option, contrast, Colors}` in `itf_decor`, `{invalid_options, Options}` for a non-map options argument).
+Invalid options fail fast with `{invalid_option, Key, Value}` — the same shape in every encoder and decorator; `itf_decor` names the pair of colors `contrast`, and an options argument which is not a map gives `{invalid_options, Options}`. A symbol which is not the map described above gives `{invalid_symbol, ...}`.
 
 | Error | Meaning |
 |---|---|
@@ -371,7 +372,7 @@ Invalid options fail fast with `{error, {invalid_option, Key, Value}}` (or `{inv
 | `{too_small_matrix, {Rows, Columns}}` / `{too_much_ecc, ...}` / `no_matrix/3` | Pinned PDF417 matrix cannot hold the message and ECC |
 | `{too_many_symbols, Count}` | Macro PDF417 set exceeds 99999 symbols |
 | `{incorrect_segment, Segment}` | Invalid PDF417 segment |
-| `{invalid_symbol, Height}` | Decorator given a symbol with unexpected row count |
+| `{invalid_symbol, Symbol}` | Decorator given something which is not a symbol map |
 
 ### ECI numbers
 
@@ -413,7 +414,7 @@ rebar3 dialyzer                     # type warnings
 ## Testing
 
 ```sh
-rebar3 ct                           # 191 Common Test cases across all modules
+rebar3 ct                           # 195 Common Test cases across all modules
 rebar3 cover                        # run the suites and report coverage (min 80%)
 rebar3 ct --suite=code128_SUITE     # one suite; add --suite=code128_decor_SUITE for another
 ```

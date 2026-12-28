@@ -40,7 +40,7 @@ end_per_testcase(_Case, _Config) -> ok.
 %% four digits the symbol pads the pair with a leading zero and closes with
 %% the check digit, and the text says the same six.
 the_text_carries_the_check_digit(_Config) ->
-    {_Width, 1, _Bitmap, Info} = interl_2_of_5_crc:encode(<<"0123">>),
+    #{width := _Width, height := 1, bitmap := _Bitmap, info := Info} = interl_2_of_5_crc:encode(<<"0123">>),
     ?assertEqual(6, byte_size(maps:get(text, Info))),
     Scale = 4,
     {ImageWidth, PlainHeight, _} = paint(<<"0123">>, #{scale => Scale, bar_height => 20}),
@@ -60,7 +60,7 @@ the_text_carries_the_check_digit(_Config) ->
 
 %% The picture is the row of the symbol scaled, and the text only adds to it.
 picture_size(_Config) ->
-    {Width, _, _, _} = interl_2_of_5_crc:encode(<<"0123">>),
+    #{width := Width, height := _, bitmap := _, info := _} = interl_2_of_5_crc:encode(<<"0123">>),
     Scale = 3,
     {ImageWidth, ImageHeight, Samples} =
         paint(<<"0123">>, #{scale => Scale, bar_height => 20}),

@@ -27,9 +27,12 @@
 %% The coder answers with one row of modules and the text it encoded; the
 %% height, the colors and the human readable digits are the business of
 %% `interl_2_of_5_decor'.
--spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
-  Text :: binary(), Width :: pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+-type symbol() :: #{width => pos_integer(),
+                    height => pos_integer(),
+                    bitmap => bitstring(),
+                    info => map()}.
+
+-spec encode(Text) -> symbol() | no_return() when Text :: binary().
 encode(Text) when not is_binary(Text) ->
     error(incorrect_text);
 encode(Text) ->
@@ -41,7 +44,8 @@ encode(Text) ->
                end,
     Bitstring = loop(PadChars, [], gen_code(?START_SCHEMA)),
     Width = bit_size(Bitstring),
-    {Width, 1, Bitstring, #{text => list_to_binary(PadChars)}}.
+    #{width => Width, height => 1, bitmap => Bitstring,
+      info => #{text => list_to_binary(PadChars)}}.
 
 loop([Ch1, Ch2 | Rest], Values, BinAcc) ->
     Value1 = value(Ch1, ?CHARSET),

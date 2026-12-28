@@ -15,14 +15,16 @@
          the_modules_keep_their_colors/1,
          the_colors_are_the_ones_named/1,
          the_decoration_reads_back/1,
-         invalid_option/1]).
+         invalid_option/1,
+         invalid_symbol/1]).
 
 -spec all() -> [atom()].
 all() -> [picture_size,
           the_modules_keep_their_colors,
           the_colors_are_the_ones_named,
           the_decoration_reads_back,
-          invalid_option].
+          invalid_option,
+          invalid_symbol].
 
 -spec suite() -> [[]].
 suite() -> [].
@@ -51,7 +53,7 @@ end_per_testcase(_Case, _Config) ->
 %% `scale' by `scale' pixels, so the picture is that many times wider and
 %% taller than the symbol.
 picture_size(_Config) ->
-    {Width, Height, _, _} = symbol(),
+    #{width := Width, height := Height, bitmap := _, info := _} = symbol(),
     lists:foreach(fun(Scale) ->
         {ImageWidth, ImageHeight, Samples} = paint(#{scale => Scale}),
         ?assertEqual({Width * Scale, Height * Scale}, {ImageWidth, ImageHeight}),
@@ -63,7 +65,7 @@ picture_size(_Config) ->
 the_modules_keep_their_colors(_Config) ->
     Scale = 5,
     Symbol = symbol(),
-    {Width, Height, _, _} = Symbol,
+    #{width := Width, height := Height, bitmap := _, info := _} = Symbol,
     {ImageWidth, _ImageHeight, Samples} = paint(#{scale => Scale}),
     lists:foreach(fun(Y) ->
         lists:foreach(fun(X) ->
@@ -80,7 +82,7 @@ the_modules_keep_their_colors(_Config) ->
 the_colors_are_the_ones_named(_Config) ->
     Scale = 4,
     Symbol = symbol(),
-    {Width, Height, _, _} = Symbol,
+    #{width := Width, height := Height, bitmap := _, info := _} = Symbol,
     Foreground = {16, 76, 128},
     Background = {247, 243, 235},
     {ImageWidth, _ImageHeight, Samples} =
@@ -101,7 +103,7 @@ the_decoration_reads_back(_Config) ->
     Symbol = symbol(),
     lists:foreach(fun(Options) ->
         Picture = paint(Options),
-        ?assertEqual(element(3, Symbol), modules(Picture, Options))
+        ?assertEqual(maps:get(bitmap, Symbol), modules(Picture, Options))
     end, [#{}, #{scale => 1}, #{scale => 3}, #{scale => 8},
           #{foreground => {16, 76, 128}, background => {247, 243, 235}}]).
 
@@ -113,12 +115,21 @@ invalid_option(_Config) ->
     end, [#{scale => 0}, #{scale => 65}, #{shape => circle},
           #{background => {300, 0, 0}}, #{foreground => {16, 76}}]).
 
+%% A symbol is the map the coder answers with; the old tuple shape, or a
+%% picture without the map of what the coder settled on, is refused.
+invalid_symbol(_Config) ->
+    #{width := Width, height := Height, bitmap := Bitmap, info := Info} = symbol(),
+    lists:foreach(fun(Bad) ->
+        ?assertError({invalid_symbol, _}, pdf417_decor:paint(Bad, #{}))
+    end, [{Width, Height, Bitmap, Info},
+          #{width => Width, height => Height, bitmap => Bitmap}]).
+
 %%% ===================================================================
 %%% The helpers
 %%% ===================================================================
 
 %% A symbol with something in it, as `pdf417' answers with it.
--spec symbol() -> {pos_integer(), pos_integer(), bitstring(), map()}.
+-spec symbol() -> pdf417_decor:symbol().
 symbol() ->
     [Symbol] = pdf417:encode(<<"Hello, world!">>),
     Symbol.
@@ -127,9 +138,9 @@ symbol() ->
 paint(Options) ->
     pdf417_decor:paint(symbol(), Options).
 
--spec module_at({pos_integer(), pos_integer(), bitstring(), map()},
+-spec module_at(pdf417_decor:symbol(),
                 non_neg_integer(), non_neg_integer()) -> 0 | 1.
-module_at({Width, _Height, Bitmap, _}, X, Y) ->
+module_at(#{width := Width, height := _Height, bitmap := Bitmap, info := _}, X, Y) ->
     <<_:((Y * Width + X)), Bit:1, _/bitstring>> = Bitmap,
     Bit.
 

@@ -83,6 +83,8 @@
          add_row_indicators/6
         ]).
 
+-export_type([symbol/0]).
+
 %% The error correction level of 5.7.1: the levels 0..8.  When it is not
 %% named, annex E.1 or the strongest fit is used according to the matrix.
 -type ecc_level() :: 0..8.
@@ -118,7 +120,10 @@
 %% themselves (the dark module being 1), and the map of what the coder settled
 %% on for this message — the matrix and the level it was cut to, the geometry
 %% of the picture, and how much of it the error correction can bring back.
--type symbol() :: {pos_integer(), pos_integer(), bitstring(), symbol_info()}.
+-type symbol() :: #{width => pos_integer(),
+                    height => pos_integer(),
+                    bitmap => bitstring(),
+                    info => symbol_info()}.
 
 %% What the coder chose, and what the symbol can afford to lose.  `recovery'
 %% is the number of codewords the error correction of this level restores, and
@@ -1557,11 +1562,11 @@ symbol(Codewords, Control, #{rows := RowsNum, columns := ColsNum,
                                   RowHeight, QuietZone),
     Width = bit_size(hd(BitmapList)),
     Height = length(BitmapList),
-    {Width, Height, list_to_bitstring(BitmapList),
-     #{rows => RowsNum, columns => ColsNum, ecc_level => EccLevel,
-       row_height => RowHeight, quiet_zone => QuietZone,
-       data => length(DataAndPad), ecc => length(EccCodewords),
-       recovery => recovery(EccLevel)}}.
+    #{width => Width, height => Height, bitmap => list_to_bitstring(BitmapList),
+      info => #{rows => RowsNum, columns => ColsNum, ecc_level => EccLevel,
+                row_height => RowHeight, quiet_zone => QuietZone,
+                data => length(DataAndPad), ecc => length(EccCodewords),
+                recovery => recovery(EccLevel)}}.
 
 %% How many codewords the error correction of a level brings back.  It is made
 %% of `ecc_size' check codewords and, being a Reed-Solomon code, fixes up to

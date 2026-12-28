@@ -32,6 +32,8 @@
          rule3_runs/2
         ]).
 
+-export_type([symbol/0]).
+
 
 % Recovery level
 % l ~ 7%
@@ -105,7 +107,10 @@
 %% the modules, dark being 1, and the map of what the coder settled on for
 %% this message — its version, level and mask, the sizes of the symbol, and
 %% how much of it the recovery coding is able to bring back.
--type symbol() :: {pos_integer(), pos_integer(), bitstring(), symbol_info()}.
+-type symbol() :: #{width => pos_integer(),
+                    height => pos_integer(),
+                    bitmap => bitstring(),
+                    info => symbol_info()}.
 
 %% What the coder chose, and what the symbol can afford to lose.  `recovery'
 %% is the number of modules the error correction of this version and level
@@ -136,7 +141,7 @@
 -type options() :: #{
                      ecc_level => ecc_level() | undefined,     % Default - h, see resolve/2
                      version => version() | undefined,         % Default - the smallest fitting one
-                     quiet_zone_size => non_neg_integer(),     % Default - 4
+                     quiet_zone => non_neg_integer(),     % Default - 4
                      structured => boolean(),                  % Default - false
                      format => none | gs1 | {aim, aim_indicator()}, % Default - none
                      eci => eci()                              % Default - 3, ISO/IEC 8859-1
@@ -533,7 +538,7 @@ blob_requests(Data, _Options) ->
 parse_options(Options) ->
     maps:fold(fun(Key, Value, Acc) -> check_option(Key, Value, Acc) end,
               #{ecc_level => undefined, version => undefined,
-                quiet_zone_size => 4, structured => false,
+                quiet_zone => 4, structured => false,
                 format => none, eci => ?ECI_DEFAULT},
               Options).
 
@@ -543,8 +548,8 @@ check_option(ecc_level, Value, Acc) when Value =:= l; Value =:= m;
     Acc#{ecc_level => Value};
 check_option(version, Value, Acc) when is_integer(Value), Value >= 1, Value =< 40 ->
     Acc#{version => Value};
-check_option(quiet_zone_size, Value, Acc) when is_integer(Value), Value >= 0 ->
-    Acc#{quiet_zone_size => Value};
+check_option(quiet_zone, Value, Acc) when is_integer(Value), Value >= 0 ->
+    Acc#{quiet_zone => Value};
 check_option(structured, Value, Acc) when Value =:= true; Value =:= false ->
     Acc#{structured => Value};
 check_option(format, none, Acc) ->
@@ -786,7 +791,7 @@ structured_header(Position, Total, Parity) ->
 symbol(Part, Options) ->
     #{version := Version, ecc_level := EccLevel, max_bits := MaxBits,
       ecc_spec := EccSpec} = Part,
-    #{quiet_zone_size := QuietZoneSize} = Options,
+    #{quiet_zone := QuietZoneSize} = Options,
     Bitstream = part_bits(Part),                          % 7.4.1-7.4.9
     Padded = pad_to_capacity(Bitstream, MaxBits),         % 7.4.10
     Blocks = generate_ecc_blocks(Padded, EccSpec),        % 7.5.2
@@ -795,10 +800,10 @@ symbol(Part, Options) ->
     {MaskType, Masked} = apply_best_mask(Matrix, Version), % 7.8
     Bitmap = render(Masked, Version, EccLevel, MaskType, QuietZoneSize), % 7.9, 7.10
     Size = dim(Version) + 2 * QuietZoneSize,
-    {Size, Size, Bitmap,
-     #{version => Version, ecc_level => EccLevel, mask => MaskType,
-       size => Size, modules => dim(Version), quiet_zone => QuietZoneSize,
-       ecc_spec => EccSpec, recovery => recovery(EccSpec)}}.
+    #{width => Size, height => Size, bitmap => Bitmap,
+      info => #{version => Version, ecc_level => EccLevel, mask => MaskType,
+                size => Size, modules => dim(Version), quiet_zone => QuietZoneSize,
+                ecc_spec => EccSpec, recovery => recovery(EccSpec)}}.
 
 %% How many modules the recovery coding of a version brings back.  Every
 %% block of the version corrects up to half of its check codewords of

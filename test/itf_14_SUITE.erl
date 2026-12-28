@@ -54,7 +54,7 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width}) ->
-              {ReportedWidth, ReportedHeight, Bitmap, _} = itf_14:encode(Text),
+              #{width := ReportedWidth, height := ReportedHeight, bitmap := Bitmap, info := _} = itf_14:encode(Text),
               ?assertEqual({Width, 1}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width, bit_size(Bitmap))
       end,
@@ -63,7 +63,7 @@ symbol_shape(_Config) ->
 %% The row is the body of the symbol between its quiet zones: the bearer bars
 %% belong to the decorator now, and the map of the symbol names the text only.
 the_row_of_the_symbol(_Config) ->
-    {Width, 1, Bitmap, Info} = itf_14:encode(<<"00000000000000">>),
+    #{width := Width, height := 1, bitmap := Bitmap, info := Info} = itf_14:encode(<<"00000000000000">>),
     Bits = [Bit || <<Bit:1>> <= Bitmap],
     ?assertEqual(lists:duplicate(10, 0), lists:sublist(Bits, 10)),
     ?assertEqual(lists:duplicate(10, 0), lists:reverse(lists:sublist(lists:reverse(Bits), 10))),
@@ -78,7 +78,7 @@ the_row_of_the_symbol(_Config) ->
 the_check_digit_of_the_gtin(_Config) ->
     lists:foreach(
       fun({Text, Check}) ->
-              {_, _, _, Info} = itf_14:encode(Text),
+              #{width := _, height := _, bitmap := _, info := Info} = itf_14:encode(Text),
               ?assertEqual(Text, maps:get(text, Info)),
               ?assertEqual(Check, binary:part(Text, 13, 1))
       end,

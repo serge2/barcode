@@ -44,22 +44,29 @@
 
 -export([paint/2, paint/3]).
 
+-export_type([symbol/0]).
+
 -type color() :: {0..255, 0..255, 0..255}.
+
+%% A symbol as the coders of these symbologies answer with it: the size in
+%% modules, the bitmap of them, and the map carrying the encoded text.
+-type symbol() :: #{width => pos_integer(),
+                    height => pos_integer(),
+                    bitmap => bitstring(),
+                    info => map()}.
 
 
 %% The entry of a decorator whose symbology has no bearer bars: a bearer
 %% setting given to it is refused, whatever the value.
--spec paint({pos_integer(), pos_integer(), bitstring(), map()}, map()) ->
-        {pos_integer(), pos_integer(), binary()} | no_return().
+-spec paint(symbol(), map()) -> {pos_integer(), pos_integer(), binary()} | no_return().
 paint(Symbol, Options) ->
     paint(Symbol, Options, false).
 
 %% The entry of a decorator whose symbology carries bearer bars.  The third
 %% argument tells the engine the symbol supports them; the `bearer' and
 %% `bearer_thickness' settings then choose the frame.
--spec paint({pos_integer(), pos_integer(), bitstring(), map()}, map(), boolean()) ->
-        {pos_integer(), pos_integer(), binary()} | no_return().
-paint({_Width, 1, Bitmap, Info}, Options, BearerSupported) ->
+-spec paint(symbol(), map(), boolean()) -> {pos_integer(), pos_integer(), binary()} | no_return().
+paint(#{height := 1, bitmap := Bitmap, info := Info}, Options, BearerSupported) ->
     check_bearer(Options, BearerSupported),
     O = check_size(check_colors(parse_options(Options))),
     Scale = maps:get(scale, O),
@@ -107,8 +114,10 @@ paint({_Width, 1, Bitmap, Info}, Options, BearerSupported) ->
               TextRows]),
     {ImageWidth, Bearer + BarHeight + Bearer + Gap + TextHeight,
      iolist_to_binary(Rows)};
-paint({_, Height, _, _}, _Options, _BearerSupported) when Height =/= 1 ->
-    error({invalid_symbol, Height}).
+paint(#{height := Height}, _Options, _BearerSupported) when Height =/= 1 ->
+    error({invalid_symbol, Height});
+paint(Symbol, _Options, _BearerSupported) ->
+    error({invalid_symbol, Symbol}).
 
 %%% ===================================================================
 %%% The settings

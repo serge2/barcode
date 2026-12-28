@@ -142,12 +142,12 @@ end_per_suite(_Config) ->
 %% The coder answers with the list of the symbols a message is carried by.
 %% A case that wants one symbol takes it out of that list here, so that the
 %% cases below stay about the symbol and not about the shape of the answer.
--spec encode(binary(), map()) -> {pos_integer(), pos_integer(), bitstring(), map()}.
+-spec encode(binary(), map()) -> qrcode:symbol().
 encode(Data, Options) ->
     [Symbol] = qrcode:encode(Data, Options),
     Symbol.
 
--spec encode_segments([tuple()], map()) -> {pos_integer(), pos_integer(), bitstring(), map()}.
+-spec encode_segments([tuple()], map()) -> qrcode:symbol().
 encode_segments(Segments, Options) ->
     [Symbol] = qrcode:encode(Segments, Options),
     Symbol.
@@ -172,7 +172,7 @@ structured_set_is_split(_Config) ->
     Data = binary:copy(<<"Hello, world! ">>, 60),
     Symbols = qrcode:encode(Data, #{structured => true, version => 4}),
     ?assert(length(Symbols) > 1),
-    Sizes = sets:size(sets:from_list([{W, H} || {W, H, _, _} <- Symbols])),
+    Sizes = sets:size(sets:from_list([{maps:get(width, S), maps:get(height, S)} || S <- Symbols])),
     ?assertEqual(1, Sizes),
     Parts = qrcode:make_parts([{auto, Data}],
                                   parse(#{structured => true, version => 4})),
@@ -460,9 +460,9 @@ eci_switches_mid_stream(_Config) ->
 %% at level l needs version 2 with an ECI header of 12 bits in front.
 eci_costs_bits(_Config) ->
     Data = binary:copy(<<16#80>>, 17),
-    {W, _H, _B, _} = encode(Data, #{ecc_level => l}),
+    #{width := W, height := _H, bitmap := _B, info := _} = encode(Data, #{ecc_level => l}),
     ?assertEqual({29, 29}, {W, _H}),
-    {W2, _H2, _B2, _} = encode(Data, #{ecc_level => l, eci => 9}),
+    #{width := W2, height := _H2, bitmap := _B2, info := _} = encode(Data, #{ecc_level => l, eci => 9}),
     ?assertEqual({33, 33}, {W2, _H2}).
 
 %% A byte of zero is data like any other (7.4.5): the byte mode packs the
@@ -487,7 +487,7 @@ empty_message_is_a_symbol(_Config) ->
     ?assertEqual([], maps:get(plan, Part)),
     ?assertEqual(<<0:4>>, plan_to_bits(maps:get(plan, Part), 1,
                                        maps:get(data_bits, Part))),
-    {W, _H, _B, _} = encode(<<>>, #{version => 1, ecc_level => l}),
+    #{width := W, height := _H, bitmap := _B, info := _} = encode(<<>>, #{version => 1, ecc_level => l}),
     ?assertEqual({29, 29}, {W, _H}),
     ?assertEqual({invalid_requests, []}, reason(fun() -> encode_segments([], #{}) end)).
 
@@ -543,7 +543,7 @@ version_selection(_Config) ->
     lists:foreach(
       fun({Bytes, Level, Version}) ->
               Payload = binary:copy(<<"a">>, Bytes),
-              {W, H, _Bitmap, _} = encode(Payload, #{ecc_level => Level}),
+              #{width := W, height := H, bitmap := _Bitmap, info := _} = encode(Payload, #{ecc_level => Level}),
               Expected = 21 + 4 * (Version - 1) + 2 * 4,
               ?assertEqual({Expected, Expected}, {W, H},
                            [{comment, io_lib:format("~p bytes at level ~p should use "
@@ -565,8 +565,8 @@ invalid_options(_Config) ->
               ?assertException(error, {invalid_option, _Key, _Value},
                                encode(<<"1">>, Options))
       end,
-      [#{ecc_level => x}, #{ecc_level => <<"m">>}, #{quiet_zone_size => -1},
-       #{quiet_zone_size => 2.5}, #{quiet_zone_size => <<"4">>},
+      [#{ecc_level => x}, #{ecc_level => <<"m">>}, #{quiet_zone => -1},
+       #{quiet_zone => 2.5}, #{quiet_zone => <<"4">>},
        #{ecl_level => h}, #{mode => byte},
        #{version => 0}, #{version => 41}, #{version => <<"1">>},
        #{version => 1.5}]).
@@ -579,7 +579,7 @@ invalid_options(_Config) ->
 version_option(_Config) ->
     Digits = fun(N) -> binary:copy(<<"1">>, N) end,
     Width = fun(Payload, Options) ->
-                    {W, _H, _B, _} = encode(Payload, Options),
+                    #{width := W, height := _H, bitmap := _B, info := _} = encode(Payload, Options),
                     W
             end,
     %% No version: the smallest one that fits, at level h by default.
@@ -600,8 +600,8 @@ version_option(_Config) ->
 quiet_zone_is_blank(_Config) ->
     lists:foreach(
       fun(QZ) ->
-              {W, _H, Bitmap, _} = encode(<<"Hello, world!">>,
-                                                  #{quiet_zone_size => QZ}),
+              #{width := W, height := _H, bitmap := Bitmap, info := _} = encode(<<"Hello, world!">>,
+                                                  #{quiet_zone => QZ}),
               Edge = lists:seq(0, QZ - 1) ++ lists:seq(W - QZ, W - 1),
               lists:foreach(
                 fun(R) ->
@@ -616,7 +616,7 @@ quiet_zone_is_blank(_Config) ->
       end, [1, 4, 8]).
 
 finder_patterns(_Config) ->
-    {W, _H, Bitmap, _} = encode(<<"Hello, world!">>, #{}),
+    #{width := W, height := _H, bitmap := Bitmap, info := _} = encode(<<"Hello, world!">>, #{}),
     lists:foreach(
       fun({Top, Left}) ->
               lists:foreach(
@@ -697,7 +697,7 @@ rs_reference_vectors(_Config) ->
 %% The default recovery level is h, and 13 byte mode signs only fit version 2
 %% at that level, hence a 25 modules wide symbol plus the quiet zone.
 png_output(_Config) ->
-    {Width, Height, Bitmap, _} = encode(<<"Hello, world!">>, #{}),
+    #{width := Width, height := Height, bitmap := Bitmap, info := _} = encode(<<"Hello, world!">>, #{}),
     PNG = png:bitmap_to_png(Width, Height, Bitmap, grayscale, 1),
     <<137, 80, 78, 71, 13, 10, 26, 10, _:32, "IHDR", Width:32, Height:32, _/binary>> = PNG,
     ?assertEqual({33, 33}, {Height, Width}).
@@ -711,7 +711,7 @@ mode_capacity(_Config) ->
       fun({Mode, Level, Count, Version}) ->
               Sign = sign_of(Mode),
               Payload = binary:copy(<<Sign>>, Count),
-              {W, _H, _B, _} = encode_segments([{Mode, Payload}],
+              #{width := W, height := _H, bitmap := _B, info := _} = encode_segments([{Mode, Payload}],
                                                        #{ecc_level => Level}),
               ?assertEqual(21 + 4 * (Version - 1) + 2 * ?QUIET_ZONE, W,
                            [{comment, io_lib:format("~p signs of ~p mode at level ~p must use "
@@ -729,9 +729,9 @@ cci_widths(_Config) ->
     lists:foreach(
       fun({Mode, Count, Version}) ->
               Sign = sign_of(Mode),
-              {W, _H, _B, _} = encode_segments(
+              #{width := W, height := _H, bitmap := _B, info := _} = encode_segments(
                               [{Mode, binary:copy(<<Sign>>, Count)}],
-                              #{ecc_level => l, quiet_zone_size => 0}),
+                              #{ecc_level => l, quiet_zone => 0}),
               ?assertEqual(21 + 4 * (Version - 1), W,
                            [{comment, io_lib:format("~p signs of ~p mode at level l must use "
                                                     "version ~p", [Count, Mode, Version])}])
@@ -760,14 +760,16 @@ segment_errors(_Config) ->
 %% plan, and the mixed data is really split into several segments.
 auto_mode_switch(_Config) ->
     Payload = <<"AB1234567890AB1234567890AB1234567890!">>,
-    {W, _H, _B, _} = encode(Payload, #{ecc_level => m}),
+    Auto = encode(Payload, #{ecc_level => m}),
+    #{width := W} = Auto,
     Plan = plan_of(Payload, m),
     ?assertEqual(3, length(Plan),
                  [{comment, "the payload must be split into several segments"}]),
     ?assertEqual({alphanumeric, 3, <<"AB1234567890AB1234567890AB">>}, hd(Plan)),
     ?assertEqual(21 + 4 * (2 - 1) + 2 * ?QUIET_ZONE, W),   % version 2
     Explicit = encode_segments(Plan, #{ecc_level => m}),
-    ?assertEqual({W, _H, _B}, erlang:delete_element(4, Explicit)).
+    ?assertEqual(maps:with([width, height, bitmap], Auto),
+                 maps:with([width, height, bitmap], Explicit)).
 
 %% The coder reports what it settled on: the version and the level the
 %% message was fitted into, the sizes of the symbol with and without its
@@ -778,17 +780,17 @@ auto_mode_switch(_Config) ->
 %% correct three codewords of eight modules each; level H has one block of
 %% 26 total and 9 data, whose seventeen check words correct eight.
 symbol_info(_Config) ->
-    {_, _, _, #{version := 1, ecc_level := l, size := Size, modules := 21,
+    #{info := #{version := 1, ecc_level := l, size := Size, modules := 21,
                 quiet_zone := ?QUIET_ZONE, recovery := Low}} =
         encode(<<"x">>, #{version => 1, ecc_level => l}),
     ?assertEqual(21 + 2 * ?QUIET_ZONE, Size),
     ?assertEqual(24, Low),
-    {_, _, _, #{ecc_level := h, recovery := High}} =
+    #{width := _, height := _, bitmap := _, info := #{ecc_level := h, recovery := High}} =
         encode(<<"x">>, #{version => 1, ecc_level => h}),
     ?assertEqual(64, High),
     ?assert(High > Low),
     %% A bigger version of the same level has more to give away.
-    {_, _, _, #{version := 10, recovery := Bigger}} =
+    #{width := _, height := _, bitmap := _, info := #{version := 10, recovery := Bigger}} =
         encode(binary:copy(<<"x">>, 100), #{version => 10, ecc_level => h}),
     ?assert(Bigger > High).
 

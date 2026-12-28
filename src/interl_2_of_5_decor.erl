@@ -10,6 +10,6 @@
         ]).
 
 
--spec paint(ean_decor:symbol(), map()) -> {pos_integer(), pos_integer(), binary()} | no_return().
+-spec paint(itf_decor:symbol(), map()) -> {pos_integer(), pos_integer(), binary()} | no_return().
 paint(Symbol, Options) ->
     itf_decor:paint(Symbol, Options).

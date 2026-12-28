@@ -13,13 +13,15 @@
 -export([picture_size/1,
          the_bars_are_the_symbol/1,
          the_text_stands_under_the_bars/1,
-         invalid_option/1]).
+         invalid_option/1,
+         invalid_symbol/1]).
 
 -spec all() -> [atom()].
 all() -> [picture_size,
           the_bars_are_the_symbol,
           the_text_stands_under_the_bars,
-          invalid_option].
+          invalid_option,
+          invalid_symbol].
 
 -spec suite() -> [[]].
 suite() -> [].
@@ -43,7 +45,7 @@ end_per_testcase(_Case, _Config) -> ok.
 %% Without the text the picture is the row of the symbol, scaled: as wide as
 %% its modules say, as tall as the bar height asks.
 picture_size(_Config) ->
-    {Width, _, _, _} = interl_2_of_5:encode(<<"12345">>),
+    #{width := Width, height := _, bitmap := _, info := _} = interl_2_of_5:encode(<<"12345">>),
     Scale = 3,
     {ImageWidth, ImageHeight, Samples} =
         paint(#{scale => Scale, bar_height => 20}),
@@ -54,7 +56,7 @@ picture_size(_Config) ->
 %% Every module of the row becomes a block of `Scale' pixels of its color, in
 %% the order of the row.
 the_bars_are_the_symbol(_Config) ->
-    {Width, _, Bitmap, _} = interl_2_of_5:encode(<<"12345">>),
+    #{width := Width, height := _, bitmap := Bitmap, info := _} = interl_2_of_5:encode(<<"12345">>),
     Scale = 3,
     {ImageWidth, ImageHeight, Samples} =
         paint(#{scale => Scale, bar_height => 20,
@@ -72,7 +74,7 @@ the_bars_are_the_symbol(_Config) ->
 %% keeps them off the bars; the bars themselves stay where they were, and the
 %% digits stand under the bars, not under the quiet zone.
 the_text_stands_under_the_bars(_Config) ->
-    {Width, _, Bitmap, _} = interl_2_of_5:encode(<<"12345">>),
+    #{width := Width, height := _, bitmap := Bitmap, info := _} = interl_2_of_5:encode(<<"12345">>),
     Scale = 4,
     {ImageWidth, PlainHeight, Plain} =
         paint(#{scale => Scale, bar_height => 20}),
@@ -101,6 +103,17 @@ invalid_option(_Config) ->
                      paint(#{hri => yes})),
     ?assertException(error, {invalid_option, colors, black},
                      paint(#{colors => black})).
+
+%% A symbol is the map the coder answers with; the old tuple shape, or a
+%% picture without the map of what the coder settled on, is refused.
+invalid_symbol(_Config) ->
+    #{width := Width, height := Height, bitmap := Bitmap, info := Info} =
+        interl_2_of_5:encode(<<"1234567890">>),
+    lists:foreach(fun(Bad) ->
+        ?assertError({invalid_symbol, _}, interl_2_of_5_decor:paint(Bad, #{}))
+    end, [{Width, Height, Bitmap, Info},
+          #{width => Width, height => Height, bitmap => Bitmap},
+          #{width => Width, height => 2, bitmap => Bitmap, info => Info}]).
 
 %%%===================================================================
 %%% The helpers

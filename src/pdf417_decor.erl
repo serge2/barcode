@@ -22,14 +22,18 @@
 
 -export([paint/2]).
 
+-export_type([symbol/0]).
+
 -type color() :: {0..255, 0..255, 0..255}.
 
 %% A symbol as `pdf417' answers with it: the width and the height in modules
-%% and the bitmap of them, one bit per module, dark being 1, with or without
-%% the map of what the coder settled on.  The painter works with the bitmap
-%% alone, so both shapes answer the same.
--type symbol() :: {pos_integer(), pos_integer(), bitstring()}
-                | {pos_integer(), pos_integer(), bitstring(), map()}.
+%% and the bitmap of them, one bit per module, dark being 1, and the map of
+%% what the coder settled on.  The painter works with the bitmap alone, but
+%% the map is part of the symbol it is given.
+-type symbol() :: #{width => pos_integer(),
+                    height => pos_integer(),
+                    bitmap => bitstring(),
+                    info => map()}.
 
 
 %% The picture of a symbol as `pdf417' answers with it — the width and the
@@ -37,9 +41,7 @@
 %% answer is the width and the height of the picture in pixels and its
 %% samples: three bytes per pixel, the rows in order.
 -spec paint(symbol(), map()) -> {pos_integer(), pos_integer(), binary()}.
-paint({Width, Height, Bitmap}, Options) ->
-    paint({Width, Height, Bitmap, #{}}, Options);
-paint({Width, Height, Bitmap, _Info}, Options) ->
+paint(#{width := Width, height := Height, bitmap := Bitmap, info := _Info}, Options) ->
     O = parse_options(Options),
     Scale = maps:get(scale, O),
     Foreground = maps:get(foreground, O),
@@ -48,7 +50,9 @@ paint({Width, Height, Bitmap, _Info}, Options) ->
     ImageHeight = Height * Scale,
     Rows = [lists:duplicate(Scale, paint_module_row(Row, Scale, Foreground, Background))
             || Row <- module_rows(Bitmap, Width, Height)],
-    {ImageWidth, ImageHeight, iolist_to_binary(Rows)}.
+    {ImageWidth, ImageHeight, iolist_to_binary(Rows)};
+paint(Symbol, _Options) ->
+    error({invalid_symbol, Symbol}).
 
 
 %%% ===================================================================

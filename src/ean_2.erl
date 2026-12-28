@@ -71,9 +71,12 @@
 -define(QUIET_ZONE_RIGHT, 5).
 
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
-  Text :: binary(), Width :: pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+-type symbol() :: #{width => pos_integer(),
+                    height => pos_integer(),
+                    bitmap => bitstring(),
+                    info => map()}.
+
+-spec encode(Text) -> symbol() | no_return() when Text :: binary().
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     2 == length(Chars) orelse error(incorrect_text),
@@ -82,7 +85,8 @@ encode(Text) ->
     Bars = digits(Values, number_sets(Values)),
     Bitstring = <<0:?QUIET_ZONE_LEFT, Bars/bits, 0:?QUIET_ZONE_RIGHT>>,
     Width = bit_size(Bitstring),
-    {Width, 1, Bitstring, #{text => Text}}.
+    #{width => Width, height => 1, bitmap => Bitstring,
+      info => #{text => Text}}.
 
 
 % The bars of the add-on: the guard pattern, then a digit, each of them from

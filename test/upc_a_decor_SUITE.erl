@@ -89,7 +89,7 @@ the_digits_fill_the_two_halves(_Config) ->
 %% too.
 the_bars_of_the_first_and_last_digits_reach_down(_Config) ->
     Symbol = upc_a:encode(<<"12345678901">>),
-    {Width, 2, Bitmap, _} = Symbol,
+    #{width := Width, height := 2, bitmap := Bitmap, info := _} = Symbol,
     <<Body:Width/bitstring, Guards:Width/bitstring>> = Bitmap,
     Scale = 4,
     {ImageWidth, _ImageHeight, Samples} =
@@ -126,7 +126,7 @@ the_bars_of_the_first_and_last_digits_reach_down(_Config) ->
 %% half ends where those columns begin, so the ink of the digits never falls
 %% on them.
 the_digits_keep_clear_of_the_columns_that_reach_down(_Config) ->
-    {Width, 2, Bitmap, _} = upc_a:encode(<<"12345678901">>),
+    #{width := Width, height := 2, bitmap := Bitmap, info := _} = upc_a:encode(<<"12345678901">>),
     <<_:Width/bitstring, Guards:Width/bitstring>> = Bitmap,
     Scale = 4,
     Down = [M || {M, 1} <- lists:zip(lists:seq(0, Width - 1),

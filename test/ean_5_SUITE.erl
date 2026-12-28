@@ -51,7 +51,7 @@ end_per_testcase(_Case, _Config) -> ok.
 symbol_shape(_Config) ->
     lists:foreach(
       fun(Text) ->
-              {Width, Height, Bitmap, #{text := Text}} = ean_5:encode(Text),
+              #{width := Width, height := Height, bitmap := Bitmap, info := #{text := Text}} = ean_5:encode(Text),
               ?assertEqual({59, 1}, {Width, Height}),
               ?assertEqual(59, bit_size(Bitmap))
       end, [<<"00000">>, <<"86104">>, <<"99999">>]).
@@ -61,7 +61,7 @@ symbol_shape(_Config) ->
 %% The eight of set B is 0001001, the mirror of the 0110111 set A gives it, and
 %% the four of set B is 0011101.
 the_bars_of_the_number_86104(_Config) ->
-    {_, _, Bitmap, _} = ean_5:encode(<<"86104">>),
+    #{width := _, height := _, bitmap := Bitmap, info := _} = ean_5:encode(<<"86104">>),
     ?assertEqual(<<0:7, 2#1011:4,
                    2#0001001:7, 2#01:2,
                    2#0101111:7, 2#01:2,
@@ -76,7 +76,7 @@ the_bars_of_the_number_86104(_Config) ->
 the_number_sets_follow_table_5_9(_Config) ->
     [begin
          Text = list_to_binary(string:pad(integer_to_list(N), 5, leading, $0)),
-         {_, _, Bitmap, _} = ean_5:encode(Text),
+         #{width := _, height := _, bitmap := Bitmap, info := _} = ean_5:encode(Text),
          <<_:7, _:4, D1:7, _:2, D2:7, _:2, D3:7, _:2, D4:7, _:2, D5:7, _:5>> = Bitmap,
          Digits = digits_of(N),
          ?assertEqual(sets(Digits),
@@ -91,7 +91,7 @@ the_number_sets_follow_table_5_9(_Config) ->
 the_number_sets_tell_apart_by_parity(_Config) ->
     [begin
          Text = list_to_binary(string:pad(integer_to_list(N), 5, leading, $0)),
-         {_, _, Bitmap, _} = ean_5:encode(Text),
+         #{width := _, height := _, bitmap := Bitmap, info := _} = ean_5:encode(Text),
          <<_:7, _:4, D1:7, _:2, D2:7, _:2, D3:7, _:2, D4:7, _:2, D5:7, _:5>> = Bitmap,
          Codes = [D1, D2, D3, D4, D5],
          ?assertEqual([true, true, true, true, true],

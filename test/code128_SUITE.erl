@@ -67,7 +67,7 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width}) ->
-              {ReportedWidth, ReportedHeight, Bitmap, _} = code128:encode(Text),
+              #{width := ReportedWidth, height := ReportedHeight, bitmap := Bitmap, info := _} = code128:encode(Text),
               ?assertEqual({Width, 1}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width, bit_size(Bitmap))
       end,
@@ -78,7 +78,7 @@ symbol_shape(_Config) ->
 the_text_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, _Width}) ->
-              {_, _, _, Info} = code128:encode(Text),
+              #{width := _, height := _, bitmap := _, info := Info} = code128:encode(Text),
               ?assertEqual(Text, maps:get(text, Info))
       end,
       accepted()).
@@ -94,7 +94,7 @@ incorrect_text(_Config) ->
     ?assertException(error, incorrect_text, code128:encode(<<>>)),
     lists:foreach(
       fun(Byte) ->
-              {_, _, _, Info} = code128:encode(<<Byte>>),
+              #{width := _, height := _, bitmap := _, info := Info} = code128:encode(<<Byte>>),
               ?assertEqual(<<Byte>>, maps:get(text, Info))
       end,
       lists:seq(0, 255)).
@@ -110,14 +110,14 @@ incorrect_text(_Config) ->
 the_latin_1_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, Width}) ->
-              {ReportedWidth, 1, Bitmap, Info} = code128:encode(Text),
+              #{width := ReportedWidth, height := 1, bitmap := Bitmap, info := Info} = code128:encode(Text),
               ?assertEqual({Width, bit_size(Bitmap)}, {ReportedWidth, ReportedWidth}),
               ?assertEqual(Text, maps:get(text, Info))
       end,
       latin_1()),
     %% the same letters as ASCII, a pair of FNC4 lifting the last three of them
-    {AsciiWidth, _, _, _} = code128:encode(<<"AOu">>),
-    {HighWidth, _, _, _} = code128:encode(<<196,214,220>>),
+    #{width := AsciiWidth, height := _, bitmap := _, info := _} = code128:encode(<<"AOu">>),
+    #{width := HighWidth, height := _, bitmap := _, info := _} = code128:encode(<<196,214,220>>),
     ?assertEqual(AsciiWidth + 2 * 11, HighWidth).
 
 %% The pair of symbols which lifts a character into the upper half of Latin-1,
@@ -135,7 +135,7 @@ the_latin_1_of_the_symbol(_Config) ->
 the_long_run_of_high_characters_is_lifted_once(_Config) ->
     lists:foreach(
       fun({Text, Symbols}) ->
-              {Width, _, _, _} = code128:encode(Text),
+              #{width := Width, height := _, bitmap := _, info := _} = code128:encode(Text),
               ?assertEqual(11 * Symbols + 13 + 20, Width)
       end,
       [{list_to_binary(lists:duplicate(3, 200)), 1 + 2 + 3 + 1},
@@ -146,7 +146,7 @@ the_long_run_of_high_characters_is_lifted_once(_Config) ->
        {<<"abc", (list_to_binary(lists:duplicate(5, 200)))/binary, "abc">>, 1 + 3 + 2 + 5 + 2 + 3 + 1}]).
 
 the_high_characters_are_lifted_by_fnc4(_Config) ->
-    {_, _, Bitmap, _} = code128:encode(<<196>>),
+    #{width := _, height := _, bitmap := Bitmap, info := _} = code128:encode(<<196>>),
     ?assertEqual(<<0:10, 2#11010010000:11, 2#10111101110:11, 2#10110001000:11,
                    2#10110000100:11, 2#1100011101011:13, 0:10>>,
                  Bitmap).
@@ -160,7 +160,7 @@ the_high_characters_are_lifted_by_fnc4(_Config) ->
 the_digits_are_taken_by_set_c(_Config) ->
     lists:foreach(
       fun({Text, Characters}) ->
-              {ReportedWidth, 1, Bitmap, _} = code128:encode(Text),
+              #{width := ReportedWidth, height := 1, bitmap := Bitmap, info := _} = code128:encode(Text),
               ?assertEqual(11 * Characters + 13 + 20, ReportedWidth),
               ?assertEqual(ReportedWidth, bit_size(Bitmap))
       end,
@@ -170,7 +170,7 @@ the_digits_are_taken_by_set_c(_Config) ->
        {<<"abc12345def">>, 13},  % the first digit stays in set B, Code C follows it
        {<<"Order 12345">>, 12}]),% the run closes the text, nothing switches back
     %% three digits are not worth the switch into set C and the one out of it
-    {Width, _, _, _} = code128:encode(<<"abc123def">>),
+    #{width := Width, height := _, bitmap := _, info := _} = code128:encode(<<"abc123def">>),
     ?assertEqual(11 * 11 + 13 + 20, Width).
 
 %% The patterns of Shift, of the switch to set A and of the switch to set B,
@@ -191,7 +191,7 @@ the_digits_are_taken_by_set_c(_Config) ->
 the_single_character_is_moved_by_shift(_Config) ->
     lists:foreach(
       fun({Text, Characters, Shift, Switch, Back}) ->
-              {ReportedWidth, _, Bitmap, _} = code128:encode(Text),
+              #{width := ReportedWidth, height := _, bitmap := Bitmap, info := _} = code128:encode(Text),
               ?assertEqual(11 * Characters + 13 + 20, ReportedWidth),
               ?assertEqual(Shift, carries(Bitmap, ?SHIFT)),
               ?assertEqual(Switch, carries(Bitmap, ?CODE_A)),
@@ -210,7 +210,7 @@ the_single_character_is_moved_by_shift(_Config) ->
 %% modifier, and the text of the symbol keeps the GS, which is what a decoder
 %% reports for that FNC1 (B.3).
 the_format_of_the_symbol(_Config) ->
-    {Width, _, Bitmap, Info} =
+    #{width := Width, height := _, bitmap := Bitmap, info := Info} =
         code128:encode(<<"010950600013476", 29, "21ABC123">>, #{format => gs1}),
     ?assertEqual(11 * 21 + 13 + 20, Width),
     ?assertEqual("]C1", maps:get(symbology_identifier, Info)),
@@ -218,7 +218,7 @@ the_format_of_the_symbol(_Config) ->
     ?assert(carries(Bitmap, ?FNC1)),
     %% the indicator of AIM stands before FNC1, and two digits of it are one
     %% symbol of set C, which the symbol therefore starts in
-    {AimWidth, _, AimBitmap, AimInfo} = code128:encode(<<"serial">>, #{format => {aim, <<"42">>}}),
+    #{width := AimWidth, height := _, bitmap := AimBitmap, info := AimInfo} = code128:encode(<<"serial">>, #{format => {aim, <<"42">>}}),
     ?assertEqual(11 * 11 + 13 + 20, AimWidth),
     ?assertEqual("]C2", maps:get(symbology_identifier, AimInfo)),
     ?assertEqual(<<"42serial">>, maps:get(text, AimInfo)),
@@ -227,9 +227,9 @@ the_format_of_the_symbol(_Config) ->
     %% the message of GS1 speaks the characters of ISO/IEC 646, the format
     %% having reserved the extension symbol; a message of AIM is a plain code
     %% 128 and reaches the whole of Latin-1
-    ?assertMatch({_, 1, _, _}, code128:encode(<<"serial ", 228>>, #{format => {aim, <<"42">>}})),
+    ?assertMatch(#{width := _, height := 1, bitmap := _, info := _}, code128:encode(<<"serial ", 228>>, #{format => {aim, <<"42">>}})),
     %% the free band is a setting, the symbology only gives its minimum
-    {QuietWidth, _, _, _} = code128:encode(<<"Hello">>, #{quiet_zone_size => 12}),
+    #{width := QuietWidth, height := _, bitmap := _, info := _} = code128:encode(<<"Hello">>, #{quiet_zone => 12}),
     ?assertEqual(11 * 7 + 13 + 24, QuietWidth).
 
 %% A format has no empty field, and its indicator is what B.2 names: two
@@ -245,9 +245,9 @@ the_format_refuses(_Config) ->
                      code128:encode(<<"x">>, #{format => {aim, <<"!">>}})),
     ?assertException(error, {invalid_indicator, <<"423">>},
                      code128:encode(<<"x">>, #{format => {aim, <<"423">>}})),
-    ?assertException(error, {invalid_option, quiet_zone_size},
-                     code128:encode(<<"x">>, #{quiet_zone_size => 4})),
-    ?assertException(error, {invalid_option, size},
+    ?assertException(error, {invalid_option, quiet_zone, 4},
+                     code128:encode(<<"x">>, #{quiet_zone => 4})),
+    ?assertException(error, {invalid_option, size, _},
                      code128:encode(<<"x">>, #{size => 1})).
 
 %% Whether a symbol of the given value stands among the symbols of the row:

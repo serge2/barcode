@@ -53,7 +53,7 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {ReportedWidth, ReportedHeight, Bitmap, _} = upc_a:encode(Text),
+              #{width := ReportedWidth, height := ReportedHeight, bitmap := Bitmap, info := _} = upc_a:encode(Text),
               ?assertEqual({Width, Height}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width * Height, bit_size(Bitmap))
       end,
@@ -64,7 +64,7 @@ symbol_shape(_Config) ->
 png_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, Width, Height}) ->
-              {W, H, Bitmap, _} = upc_a:encode(Text),
+              #{width := W, height := H, bitmap := Bitmap, info := _} = upc_a:encode(Text),
               Png = png:bitmap_to_png(W, H, Bitmap, grayscale, 1),
               ?assertEqual(<<137, 80, 78, 71, 13, 10, 26, 10>>,
                            binary:part(Png, 0, 8)),
@@ -110,7 +110,7 @@ the_guard_row_of_the_first_and_last_digits(_Config) ->
 %% The modules the second row of a coded symbol marks.
 -spec guard_modules(binary()) -> [non_neg_integer()].
 guard_modules(Text) ->
-    {Width, 2, Bitmap, _} = upc_a:encode(Text),
+    #{width := Width, height := 2, bitmap := Bitmap, info := _} = upc_a:encode(Text),
     <<_:Width/bitstring, Guards:Width/bitstring>> = Bitmap,
     [I || {I, 1} <- lists:zip(lists:seq(0, Width - 1),
                               [B || <<B:1>> <= Guards])].

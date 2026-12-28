@@ -25,7 +25,8 @@
          the_logo_leaves_an_empty_place/1,
          the_logo_box_is_the_one_named/1,
          the_decoration_reads_back/1,
-         invalid_option/1]).
+         invalid_option/1,
+         invalid_symbol/1]).
 
 -spec all() -> [atom()].
 all() -> [picture_size,
@@ -41,7 +42,8 @@ all() -> [picture_size,
           the_logo_leaves_an_empty_place,
           the_logo_box_is_the_one_named,
           the_decoration_reads_back,
-          invalid_option].
+          invalid_option,
+          invalid_symbol].
 
 -spec suite() -> [[]].
 suite() -> [].
@@ -70,7 +72,7 @@ end_per_testcase(_Case, _Config) ->
 %% square of `scale' by `scale' pixels.
 picture_size(_Config) ->
     Symbol = symbol(),
-    {MWidth, MHeight, _, _} = Symbol,
+    #{width := MWidth, height := MHeight, bitmap := _, info := _} = Symbol,
     {Width, Height, Samples} = qr_decor:paint(Symbol, #{scale => 6}),
     ?assertEqual({MWidth * 6, MHeight * 6}, {Width, Height}),
     ?assertEqual(Width * Height * 3, byte_size(Samples)).
@@ -137,7 +139,7 @@ the_gap_eats_the_module(_Config) ->
 %% while the middle of its top edge stays dark.
 the_eyes_are_found(_Config) ->
     Scale = 9,
-    {MWidth, _, _, _} = symbol(),
+    #{width := MWidth, height := _, bitmap := _, info := _} = symbol(),
     %% The top-left finder pattern sits at the first dark module of the
     %% symbol, one quiet zone in from the edge of the picture.
     {X, Y} = dark_module(symbol()),
@@ -173,7 +175,7 @@ the_eyes_keep_their_own_shape(_Config) ->
 %% line between two modules, never into the middle of one.
 the_logo_stands_on_the_module_grid(_Config) ->
     Scale = 8,
-    {Width, Height, _, _} = symbol(),
+    #{width := Width, height := Height, bitmap := _, info := _} = symbol(),
     Options = #{scale => Scale, antialias => false, logo_modules => 7},
     {Row, _Height, Samples} = qr_decor:paint(symbol(), Options),
     %% The box of seven modules sits in the middle of the odd side, the
@@ -199,7 +201,7 @@ the_logo_stands_on_the_module_grid(_Config) ->
 %% stays the background of the symbol.
 the_logo_leaves_an_empty_place(_Config) ->
     Scale = 8,
-    {Width, _, _, _} = symbol(),
+    #{width := Width, height := _, bitmap := _, info := _} = symbol(),
     Options = #{scale => Scale, antialias => false, logo_modules => 7},
     {Row, _, Samples} = qr_decor:paint(symbol(), Options),
     %% The box of seven modules sits in the middle of the odd side, and
@@ -224,7 +226,7 @@ the_logo_leaves_an_empty_place(_Config) ->
 the_logo_box_is_the_one_named(_Config) ->
     Scale = 8,
     [Symbol] = qrcode:encode(<<"x">>, #{version => 1, ecc_level => l}),
-    #{recovery := Recovery} = element(4, Symbol),
+    #{recovery := Recovery} = maps:get(info, Symbol),
     %% Level L of version 1 restores three codewords of eight modules.
     ?assertEqual(24, Recovery),
     %% A box named plainly is painted plainly, whatever the recovery says.
@@ -276,7 +278,7 @@ the_decoration_reads_back(_Config) ->
     Symbol = symbol(),
     lists:foreach(fun(Options) ->
         Picture = qr_decor:paint(Symbol, Options),
-        ?assertEqual(element(3, Symbol), modules(Picture, Options))
+        ?assertEqual(maps:get(bitmap, Symbol), modules(Picture, Options))
     end, [#{}, #{scale => 1}, #{scale => 3}, #{scale => 8},
           #{shape => circle}, #{shape => rounded},
           #{shape => squircle}, #{shape => circle, gap => 0.2},
@@ -293,6 +295,15 @@ invalid_option(_Config) ->
           #{radius => 0.3}, #{eye_overlap => 0.5}, #{eye_radius => 2.5},
           #{background => {300, 0, 0}}, #{foreground => {16, 76}}]).
 
+%% A symbol is the map the coder answers with; the old tuple shape, or a
+%% picture without the map of what the coder settled on, is refused.
+invalid_symbol(_Config) ->
+    #{width := Width, height := Height, bitmap := Bitmap, info := Info} = symbol(),
+    lists:foreach(fun(Bad) ->
+        ?assertError({invalid_symbol, _}, qr_decor:paint(Bad, #{}))
+    end, [{Width, Height, Bitmap, Info},
+          #{width => Width, height => Height, bitmap => Bitmap}]).
+
 %% The tracks of `rounded' are drawn over the row of modules, not over each
 %% module of it: the end of a run is rounded away, the seam of two modules of
 %% one run stays whole, and the place where a run turns around a light module
@@ -301,7 +312,8 @@ invalid_option(_Config) ->
 the_rounded_modules_are_tracks(_Config) ->
     Scale = 8,
     Grid = <<0:5, 2#01100:5, 2#01000:5, 0:5>>,
-    Picture = qr_decor:paint({5, 4, Grid}, #{scale => Scale, shape => rounded,
+    Picture = qr_decor:paint(#{width => 5, height => 4, bitmap => Grid, info => #{}},
+                             #{scale => Scale, shape => rounded,
                                              antialias => false}),
     {RowSize, _, Samples} = Picture,
     At = fun(X, Y) -> pixel(Samples, RowSize, X, Y) end,
@@ -316,7 +328,8 @@ the_rounded_modules_are_tracks(_Config) ->
     ?assertEqual(Light, At(2 * Scale + Scale div 2, 2 * Scale + Scale div 2)),
     %% the gap does not reach the tracks: the same three places of the same
     %% picture, asked with a gap
-    {RowSize2, _, Samples2} = qr_decor:paint({5, 4, Grid}, #{scale => Scale,
+    {RowSize2, _, Samples2} = qr_decor:paint(#{width => 5, height => 4, bitmap => Grid, info => #{}},
+                             #{scale => Scale,
                                                              shape => rounded,
                                                              gap => 0.3,
                                                              antialias => false}),
@@ -330,7 +343,7 @@ the_rounded_modules_are_tracks(_Config) ->
 
 %% A symbol with something in it: the quiet zone, the eyes and the data
 %% around the middle, which is what the decorator has to live with.
--spec symbol() -> {pos_integer(), pos_integer(), bitstring()}.
+-spec symbol() -> qr_decor:symbol().
 symbol() ->
     [Symbol] = qrcode:encode(<<"https://example.com/demo">>, #{ecc_level => h}),
     Symbol.
@@ -348,30 +361,27 @@ pixel_of(Options, Scale, ModuleX, ModuleY) ->
     {RowSize, _Height, Samples} = paint(Options),
     pixel(Samples, RowSize, ModuleX * Scale, ModuleY * Scale).
 
--spec module_at({pos_integer(), pos_integer(), bitstring(), map()},
-                non_neg_integer(), non_neg_integer()) ->
+-spec module_at(qr_decor:symbol(), non_neg_integer(), non_neg_integer()) ->
         0 | 1.
-module_at({Width, _Height, Bitmap, _Info}, X, Y) ->
+module_at(#{width := Width, height := _Height, bitmap := Bitmap, info := _Info}, X, Y) ->
     <<_:((Y * Width + X)), Bit:1, _/bitstring>> = Bitmap,
     Bit.
 
 %% The first dark module of the symbol, scanning from its top left corner.
--spec dark_module({pos_integer(), pos_integer(), bitstring(), map()}) -> {non_neg_integer(), non_neg_integer()}.
-dark_module({Width, Height, _, _} = Symbol) ->
+-spec dark_module(qr_decor:symbol()) -> {non_neg_integer(), non_neg_integer()}.
+dark_module(#{width := Width, height := Height, bitmap := _, info := _} = Symbol) ->
     hd([{X, Y} || Y <- lists:seq(0, Height - 1), X <- lists:seq(0, Width - 1),
                   module_at(Symbol, X, Y) =:= 1]).
 
 %% The first dark module that is not part of a finder pattern: the eyes are
 %% drawn by their own settings and know nothing of the gap of a module.
--spec plain_dark_module({pos_integer(), pos_integer(), bitstring(), map()}) ->
-        {non_neg_integer(), non_neg_integer()}.
-plain_dark_module({Width, Height, _, _} = Symbol) ->
+-spec plain_dark_module(qr_decor:symbol()) -> {non_neg_integer(), non_neg_integer()}.
+plain_dark_module(#{width := Width, height := Height, bitmap := _, info := _} = Symbol) ->
     hd([{X, Y} || Y <- lists:seq(0, Height - 1), X <- lists:seq(0, Width - 1),
                   module_at(Symbol, X, Y) =:= 1,
                   not in_a_finder({X, Y}, Symbol)]).
 
--spec in_a_finder({non_neg_integer(), non_neg_integer()},
-                  {pos_integer(), pos_integer(), bitstring(), map()}) -> boolean().
+-spec in_a_finder({non_neg_integer(), non_neg_integer()}, qr_decor:symbol()) -> boolean().
 in_a_finder({X, Y}, Symbol) ->
     {MinX, MinY, MaxX, MaxY} = dark_box(Symbol),
     lists:any(fun({BX, BY}) -> X >= BX andalso X =< BX + 6 andalso
@@ -379,9 +389,9 @@ in_a_finder({X, Y}, Symbol) ->
               [{MinX, MinY}, {MaxX - 6, MinY}, {MinX, MaxY - 6}]).
 
 %% The box of the dark modules of the symbol, the quiet zone left out.
--spec dark_box({pos_integer(), pos_integer(), bitstring(), map()}) ->
+-spec dark_box(qr_decor:symbol()) ->
         {non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()}.
-dark_box({Width, Height, _, _} = Symbol) ->
+dark_box(#{width := Width, height := Height, bitmap := _, info := _} = Symbol) ->
     Places = [{X, Y} || Y <- lists:seq(0, Height - 1), X <- lists:seq(0, Width - 1),
                         module_at(Symbol, X, Y) =:= 1],
     {lists:min([X || {X, _} <- Places]), lists:min([Y || {_, Y} <- Places]),

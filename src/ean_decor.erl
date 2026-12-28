@@ -73,8 +73,10 @@
 %% A symbol as the EAN coders answer with it: the width in modules, the height
 %% (two rows: the body and the guard extension), the bitmap of them, and the
 %% map carrying the encoded text.
--type symbol() :: {pos_integer(), pos_integer(), bitstring()}
-                | {pos_integer(), pos_integer(), bitstring(), map()}.
+-type symbol() :: #{width => pos_integer(),
+                    height => pos_integer(),
+                    bitmap => bitstring(),
+                    info => map()}.
 
 %% The digits of the human readable text, from the left: how many sit outside
 %% the left guard, how many under the left half, how many under the right
@@ -108,11 +110,13 @@
 
 
 -spec paint(symbol(), map(), split()) -> {pos_integer(), pos_integer(), binary()}.
-paint({Width, 2, Bitmap, Info}, Options, Split) ->
+paint(#{width := Width, height := 2, bitmap := Bitmap, info := Info}, Options, Split) ->
     paint_symbol(Width, Bitmap, maps:get(text, Info, undefined),
                  parse_options(Options), Split);
-paint({Width, 2, Bitmap}, Options, Split) ->
-    paint_symbol(Width, Bitmap, undefined, parse_options(Options), Split).
+paint(#{height := Height}, _Options, _Split) when Height =/= 2 ->
+    error({invalid_symbol, Height});
+paint(Symbol, _Options, _Split) ->
+    error({invalid_symbol, Symbol}).
 
 paint_symbol(Width, Bitmap, Text, O, Split) ->
     Scale = maps:get(scale, O),
@@ -137,11 +141,13 @@ paint_symbol(Width, Bitmap, Text, O, Split) ->
 %% one over each symbol character, in the segment that character occupies.
 -spec paint_above(symbol(), map(), above()) ->
         {pos_integer(), pos_integer(), binary()}.
-paint_above({Width, 1, Bitmap, Info}, Options, Layout) ->
+paint_above(#{width := Width, height := 1, bitmap := Bitmap, info := Info}, Options, Layout) ->
     paint_above_symbol(Width, Bitmap, maps:get(text, Info, undefined),
                        parse_options(Options), Layout);
-paint_above({Width, 1, Bitmap}, Options, Layout) ->
-    paint_above_symbol(Width, Bitmap, undefined, parse_options(Options), Layout).
+paint_above(#{height := Height}, _Options, _Layout) when Height =/= 1 ->
+    error({invalid_symbol, Height});
+paint_above(Symbol, _Options, _Layout) ->
+    error({invalid_symbol, Symbol}).
 
 paint_above_symbol(Width, Bitmap, Text, O, Layout) ->
     Scale = maps:get(scale, O),

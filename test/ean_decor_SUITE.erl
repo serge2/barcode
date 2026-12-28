@@ -18,6 +18,7 @@
          the_text_starts_below_the_body/1,
          the_colors_are_the_ones_named/1,
          invalid_option/1,
+         invalid_symbol/1,
          invalid_split/1]).
 
 -spec all() -> [atom()].
@@ -27,6 +28,7 @@ all() -> [picture_size,
           the_text_starts_below_the_body,
           the_colors_are_the_ones_named,
           invalid_option,
+          invalid_symbol,
           invalid_split].
 
 -spec suite() -> [[]].
@@ -52,7 +54,7 @@ end_per_testcase(_Case, _Config) -> ok.
 %% scale, the height is the body plus the guards, and the text, when it is
 %% taller than the guards reach, makes the picture grow to fit it.
 picture_size(_Config) ->
-    {Width, 2, _, _} = symbol(),
+    #{width := Width, height := 2, bitmap := _, info := _} = symbol(),
     Scale = 4,
     {ImageWidth, ImageHeight, Samples} = paint(#{scale => Scale}),
     ?assertEqual(Width * Scale, ImageWidth),
@@ -68,7 +70,7 @@ picture_size(_Config) ->
 %% carries a bar, so the extension keeps the bars and spaces of the guards.
 the_guards_reach_below_the_body(_Config) ->
     Scale = 3,
-    {Width, 2, Bitmap, _} = symbol(),
+    #{width := Width, height := 2, bitmap := Bitmap, info := _} = symbol(),
     <<Body:Width/bitstring, Guards:Width/bitstring>> = Bitmap,
     Dark = fun(Row, X) ->
         case Row of
@@ -86,7 +88,7 @@ the_guards_reach_below_the_body(_Config) ->
 %% not a guard stays light below the body, data bars included.
 nothing_is_painted_in_the_guards_zone(_Config) ->
     Scale = 3,
-    {Width, 2, Bitmap, _} = symbol(),
+    #{width := Width, height := 2, bitmap := Bitmap, info := _} = symbol(),
     <<Body:Width/bitstring, Guards:Width/bitstring>> = Bitmap,
     {ImageWidth, _ImageHeight, Samples} = paint(#{scale => Scale}),
     GuardRow = 60 * Scale + 1,
@@ -142,6 +144,17 @@ invalid_option(_Config) ->
     end, [#{scale => 0}, #{scale => 65}, #{shape => circle}, #{gap => 4},
           #{background => {300, 0, 0}}, #{foreground => {16, 76}}]).
 
+%% A symbol is the map the coder answers with; anything else — the old tuple
+%% shape, or a picture without the map of what the coder settled on — is said
+%% out loud rather than guessed at.
+invalid_symbol(_Config) ->
+    #{width := Width, height := Height, bitmap := Bitmap, info := Info} = symbol(),
+    lists:foreach(fun(Bad) ->
+        ?assertError({invalid_symbol, _}, ean_13_decor:paint(Bad, #{}))
+    end, [{Width, Height, Bitmap, Info},
+          #{width => Width, height => Height, bitmap => Bitmap},
+          #{width => Width, height => 3, bitmap => Bitmap, info => Info}]).
+
 %% A split that does not account for every digit of the text is refused.
 invalid_split(_Config) ->
     ?assertError({invalid_split, _, _},
@@ -155,7 +168,7 @@ invalid_split(_Config) ->
 %%% The helpers
 %%% ===================================================================
 
--spec symbol() -> {pos_integer(), pos_integer(), bitstring(), map()}.
+-spec symbol() -> ean_decor:symbol().
 symbol() ->
     ean_13:encode(<<"400638133393">>).
 

@@ -87,7 +87,7 @@ test_incorrect_text(_Config) ->
 
 %% The coder answers with a single row of modules: the bars, the quiet zone of
 %% ten modules on each hand of them, and the text the bars carry.
-assert_pattern({Width, Height, Bitmap, Info}, Pattern) ->
+assert_pattern(#{width := Width, height := Height, bitmap := Bitmap, info := Info}, Pattern) ->
     N = bit_size(Pattern),
     ?assertEqual(N + 20, Width),
     ?assertEqual(1, Height),

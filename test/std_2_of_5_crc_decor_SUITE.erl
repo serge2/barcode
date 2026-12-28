@@ -40,7 +40,7 @@ end_per_testcase(_Case, _Config) -> ok.
 %% for a text of four: the four of the input and the check digit drawn from
 %% them.
 the_text_carries_the_check_digit(_Config) ->
-    {_, _, _, Info} = std_2_of_5_crc:encode(<<"1234">>),
+    #{width := _, height := _, bitmap := _, info := Info} = std_2_of_5_crc:encode(<<"1234">>),
     ?assertEqual(<<"12348">>, maps:get(text, Info)),
     Scale = 4,
     {ImageWidth, PlainHeight, _} = paint(#{scale => Scale, bar_height => 20}),
@@ -56,7 +56,7 @@ the_text_carries_the_check_digit(_Config) ->
 
 %% The picture is the row of the symbol scaled, and the text only adds to it.
 picture_size(_Config) ->
-    {Width, _, _, _} = std_2_of_5_crc:encode(<<"1234">>),
+    #{width := Width, height := _, bitmap := _, info := _} = std_2_of_5_crc:encode(<<"1234">>),
     Scale = 3,
     {ImageWidth, ImageHeight, Samples} = paint(#{scale => Scale, bar_height => 20}),
     ?assertEqual(Width * Scale, ImageWidth),

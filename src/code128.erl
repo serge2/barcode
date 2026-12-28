@@ -85,9 +85,12 @@
 %% set B the 160..255 of appendix F.  So every byte of a binary is a character
 %% of the symbology, and only a text which is not a binary, or an empty one,
 %% is refused — the symbology has no symbol for no characters (4.2 c).
--spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
-  Text :: binary(), Width :: pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+-type symbol() :: #{width => pos_integer(),
+                    height => pos_integer(),
+                    bitmap => bitstring(),
+                    info => map()}.
+
+-spec encode(Text) -> symbol() | no_return() when Text :: binary().
 encode(Text) when not is_binary(Text) ->
     error(incorrect_text);
 encode(Text) ->
@@ -100,11 +103,10 @@ encode(Text) ->
 %% FNC1 holds the second position and the indicator before it tells the
 %% application apart (B.2).  A message of a format may carry GS between its
 %% fields: the coder puts FNC1 in its place, and the decoder reports FNC1 back
-%% as GS again (B.3).  `quiet_zone_size' is the width of the free band on each
+%% as GS again (B.3).  `quiet_zone' is the width of the free band on each
 %% hand, which the symbology gives as ten modules (4.4.2).
--spec encode(Text, Options) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
-  Text :: binary(), Options :: map(), Width :: pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+-spec encode(Text, Options) -> symbol() | no_return() when
+  Text :: binary(), Options :: map().
 encode(Text, _Options) when not is_binary(Text) ->
     error(incorrect_text);
 encode(Text, Options) ->
@@ -115,11 +117,11 @@ encode(Text, Options) ->
     Start = start_code(Mode),
     StartValue = start_value(Mode),
     Bitstring = loop(Mode, Chars, [StartValue], Start),
-    Row = add_quiet_zone(Bitstring, maps:get(quiet_zone_size, O)),
+    Row = add_quiet_zone(Bitstring, maps:get(quiet_zone, O)),
     Width = bit_size(Row),
     Info = #{text => TextOfSymbol,
              symbology_identifier => "]C" ++ Modifier},
-    {Width, 1, Row, Info}.
+    #{width => Width, height => 1, bitmap => Row, info => Info}.
 
 %%% ===================================================================
 %%% The message and its format
@@ -420,7 +422,7 @@ is_member(Char, CharSet) ->
     lists:member(Char, CharSet).
 
 options() ->
-    #{format => none, quiet_zone_size => ?QUIET_ZONE_SIZE}.
+    #{format => none, quiet_zone => ?QUIET_ZONE_SIZE}.
 
 parse_options(Options) ->
     maps:fold(fun check_option/3, options(), Options).
@@ -433,10 +435,10 @@ check_option(format, {aim, Indicator}, Acc) when is_binary(Indicator) ->
     Acc#{format => {aim, Indicator}};
 %% The free band on each hand is a setting, but the symbology gives its least
 %% width: ten modules of the narrowest bar (4.4.2).
-check_option(quiet_zone_size, Size, Acc) when is_integer(Size), Size >= ?QUIET_ZONE_SIZE ->
-    Acc#{quiet_zone_size => Size};
-check_option(Option, _Value, _Acc) ->
-    error({invalid_option, Option}).
+check_option(quiet_zone, Size, Acc) when is_integer(Size), Size >= ?QUIET_ZONE_SIZE ->
+    Acc#{quiet_zone => Size};
+check_option(Option, Value, _Acc) ->
+    error({invalid_option, Option, Value}).
 
 
 -spec add_quiet_zone(bitstring(), non_neg_integer()) -> bitstring().

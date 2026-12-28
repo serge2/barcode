@@ -53,7 +53,7 @@ end_per_testcase(_Case, _Config) ->
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width}) ->
-              {ReportedWidth, ReportedHeight, Bitmap, _} = std_2_of_5:encode(Text),
+              #{width := ReportedWidth, height := ReportedHeight, bitmap := Bitmap, info := _} = std_2_of_5:encode(Text),
               ?assertEqual({Width, 1}, {ReportedWidth, ReportedHeight}),
               ?assertEqual(Width, bit_size(Bitmap))
       end,
@@ -66,7 +66,7 @@ symbol_shape(_Config) ->
 the_ratio_of_the_elements(_Config) ->
     lists:foreach(
       fun({Text, _Width}) ->
-              {_, _, Bitmap, _} = std_2_of_5:encode(Text),
+              #{width := _, height := _, bitmap := Bitmap, info := _} = std_2_of_5:encode(Text),
               Runs = [N || {_, N} <- runs([B || <<B:1>> <= Bitmap])],
               ?assertEqual([1, 3, 10, 11], lists:usort(Runs))
       end,
@@ -76,7 +76,7 @@ the_ratio_of_the_elements(_Config) ->
 the_text_of_the_symbol(_Config) ->
     lists:foreach(
       fun({Text, _Width}) ->
-              {_, _, _, Info} = std_2_of_5:encode(Text),
+              #{width := _, height := _, bitmap := _, info := Info} = std_2_of_5:encode(Text),
               ?assertEqual(Text, maps:get(text, Info))
       end,
       accepted()).

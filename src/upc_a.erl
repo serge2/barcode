@@ -39,9 +39,12 @@ guard_row(First, Last) ->
     <<0:?QUIET_ZONE_SIZE, 2#111:3, First:7, 0:35, 2#11111:5, 0:35, Last:7,
       2#111:3, 0:?QUIET_ZONE_SIZE>>.
 
--spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
-  Text :: binary(), Width::pos_integer(),
-  Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
+-type symbol() :: #{width => pos_integer(),
+                    height => pos_integer(),
+                    bitmap => bitstring(),
+                    info => map()}.
+
+-spec encode(Text) -> symbol() | no_return() when Text :: binary().
 encode(Text) ->
     Chars = string:to_graphemes(Text),
     11 == length(Chars) orelse error(incorrect_text),
@@ -53,8 +56,8 @@ encode(Text) ->
     Bitstring = h1_loop(Values ++ [Check], ?START, 1),
     Width = bit_size(Bitstring),
     Guards = guard_row(translate(hd(Values), l), translate(Check, r)),
-    {Width, 2, <<Bitstring/bits, Guards/bits>>,
-     #{text => <<Text/bits, (integer_to_binary(Check))/bits>>}}.
+    #{width => Width, height => 2, bitmap => <<Bitstring/bits, Guards/bits>>,
+      info => #{text => <<Text/bits, (integer_to_binary(Check))/bits>>}}.
 
 h1_loop([V | Rest], BinAcc, I) when I =< 6 ->
     Code = translate(V, l),

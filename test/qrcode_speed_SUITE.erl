@@ -75,7 +75,7 @@ features(_Config) ->
              {eci, bytes(120), #{eci => 26}},
              {set_v10, bytes(500), #{structured => true, version => 10}},
              {set_v4, bytes(500), #{structured => true, version => 4}},
-             {no_quiet_zone, bytes(500), #{quiet_zone_size => 0}}],
+             {no_quiet_zone, bytes(500), #{quiet_zone => 0}}],
             20000).
 
 %% Where the time of one encode goes: the plan of the message and its cut

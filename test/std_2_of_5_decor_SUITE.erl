@@ -41,7 +41,7 @@ end_per_testcase(_Case, _Config) -> ok.
 %% Without the text the picture is the row of the symbol, scaled: as wide as
 %% its modules say, as tall as the bar height asks.
 picture_size(_Config) ->
-    {Width, _, _, _} = std_2_of_5:encode(<<"1234">>),
+    #{width := Width, height := _, bitmap := _, info := _} = std_2_of_5:encode(<<"1234">>),
     Scale = 3,
     {ImageWidth, ImageHeight, Samples} = paint(#{scale => Scale, bar_height => 20}),
     ?assertEqual(Width * Scale, ImageWidth),
@@ -51,7 +51,7 @@ picture_size(_Config) ->
 %% Every module of the row becomes a block of `Scale' pixels of its color, and
 %% the body repeats that row as many times as the bar height asks.
 the_bars_are_the_symbol(_Config) ->
-    {_, _, Bitmap, _} = std_2_of_5:encode(<<"1234">>),
+    #{width := _, height := _, bitmap := Bitmap, info := _} = std_2_of_5:encode(<<"1234">>),
     Scale = 3,
     {_, ImageHeight, Samples} =
         paint(#{scale => Scale, bar_height => 20,
@@ -67,7 +67,7 @@ the_bars_are_the_symbol(_Config) ->
 %% keeps them off the bars; the bars stay where they were, and the ink of the
 %% digits stays between the first and the last dark module of the row.
 the_text_stands_under_the_bars(_Config) ->
-    {Width, _, Bitmap, _} = std_2_of_5:encode(<<"1234">>),
+    #{width := Width, height := _, bitmap := Bitmap, info := _} = std_2_of_5:encode(<<"1234">>),
     Scale = 4,
     {ImageWidth, PlainHeight, Plain} = paint(#{scale => Scale, bar_height => 20}),
     {_, TextHeight, Samples} = paint(#{scale => Scale, bar_height => 20, hri => true}),
