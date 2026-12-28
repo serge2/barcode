@@ -12,13 +12,15 @@
 -export([the_bearer_frame/1,
          the_text_stands_below_the_frame/1,
          the_bearer_band_can_be_named/1,
-         no_frame_without_a_bearer_zone/1]).
+         the_horizontal_bearer_has_no_vertical_bars/1,
+         bearer_options_are_refused_elsewhere/1]).
 
 -spec all() -> [atom()].
 all() -> [the_bearer_frame,
           the_text_stands_below_the_frame,
           the_bearer_band_can_be_named,
-          no_frame_without_a_bearer_zone].
+          the_horizontal_bearer_has_no_vertical_bars,
+          bearer_options_are_refused_elsewhere].
 
 -spec suite() -> [[]].
 suite() -> [].
@@ -40,8 +42,9 @@ end_per_testcase(_Case, _Config) -> ok.
 %%%===================================================================
 
 %% Five modules of bearer at the top and the same at the bottom, and the body
-%% of the symbol between them.  The vertical bearer bars are already in the
-%% row the coder answered with, so the frame is closed at its four corners.
+%% of the symbol between them.  The decorator closes the frame itself: the
+%% vertical bearer bars are added to the row of the coder, so the frame is
+%% closed at its four corners.
 the_bearer_frame(_Config) ->
     Scale = 4,
     Bearer = 5 * Scale,
@@ -91,35 +94,54 @@ the_text_stands_below_the_frame(_Config) ->
 
 %% GS1 5.3.2.4 knows two kinds of bearer bar, one for a printing plate and a
 %% thinner one for a plateless method, so the caller may name the thickness of
-%% the horizontal bands.  The vertical ones come from the row of the coder and
-%% keep their own thickness, and the digits keep the room between them.
+%% the bearer bars.  One thickness rules the whole frame: the vertical bars
+%% and the horizontal bands are as thick as the setting says, and the digits
+%% keep the room between the vertical bars.
 the_bearer_band_can_be_named(_Config) ->
     Scale = 4,
     Thin = 2 * Scale,
     {ImageWidth, Height, Samples} = paint(#{scale => Scale, bar_height => 20,
-                                            bearer => 2}),
+                                            bearer_thickness => 2}),
     Body = 20 * Scale,
     ?assertEqual(2 * Thin + Body, Height),
     ?assertEqual(solid_row(ImageWidth, <<0, 0, 0>>), row(Samples, ImageWidth, 0)),
     ?assertEqual(solid_row(ImageWidth, <<0, 0, 0>>), row(Samples, ImageWidth, Thin - 1)),
-    %% the row under the upper band already belongs to the body: its quiet
-    %% zone is light, its vertical bearer bar is dark
-    ?assertEqual(<<255, 255, 255>>, pixel(Samples, ImageWidth, Thin, 6 * Scale)),
+    %% the row under the upper band already belongs to the body: the vertical
+    %% bearer bar is two modules wide now, and the quiet zone behind it light
     ?assertEqual(<<0, 0, 0>>, pixel(Samples, ImageWidth, Thin, 0)),
-    %% the vertical bars of the row are still five modules wide
-    ?assertEqual(<<0, 0, 0>>, pixel(Samples, ImageWidth, Thin + Body - 1, 4 * Scale)),
+    ?assertEqual(<<0, 0, 0>>, pixel(Samples, ImageWidth, Thin, Thin - 1)),
+    ?assertEqual(<<255, 255, 255>>, pixel(Samples, ImageWidth, Thin, Thin)),
+    %% the last row of the body carries the vertical bars again
+    ?assertEqual(<<0, 0, 0>>, pixel(Samples, ImageWidth, Thin + Body - 1, 0)),
     ?assertEqual(<<255, 255, 255>>,
-                 pixel(Samples, ImageWidth, Thin + Body - 1, 5 * Scale)).
+                 pixel(Samples, ImageWidth, Thin + Body - 1, Thin)).
 
-%% A symbol whose map says nothing about a bearer zone gets no frame: the
-%% decorator paints the body and nothing else.
-no_frame_without_a_bearer_zone(_Config) ->
+%% The horizontal bearer leaves the vertical bars out: the bands close the
+%% body from above and below, and the row keeps its own width.
+the_horizontal_bearer_has_no_vertical_bars(_Config) ->
     Scale = 4,
-    Symbol = {10, 1, <<2#1010101010:10>>, #{text => <<"12">>}},
-    {ImageWidth, ImageHeight, _} = itf_14_decor:paint(Symbol, #{scale => Scale,
-                                                                bar_height => 20}),
-    ?assertEqual(10 * Scale, ImageWidth),
-    ?assertEqual(20 * Scale, ImageHeight).
+    Bearer = 5 * Scale,
+    {ImageWidth, ImageHeight, Samples} = paint(#{scale => Scale, bar_height => 20,
+                                                 bearer => horizontal}),
+    ?assertEqual(155 * Scale, ImageWidth),
+    ?assertEqual(2 * Bearer + 20 * Scale, ImageHeight),
+    ?assertEqual(solid_row(ImageWidth, <<0, 0, 0>>), row(Samples, ImageWidth, 0)),
+    %% the first row of the body starts with the quiet zone of the row: no
+    %% vertical bearer bar darkens its left edge
+    ?assertEqual(<<255, 255, 255>>,
+                 binary:part(Samples, Bearer * ImageWidth * 3, 3)).
+
+%% The bearer bars belong to the symbology: a decorator of another symbology
+%% refuses a bearer setting, whatever the value, since a frame around a symbol
+%% which has no bearer bars is a lie on a carton.
+bearer_options_are_refused_elsewhere(_Config) ->
+    Symbol = std_2_of_5:encode(<<"123456">>),
+    ?assertException(error, {invalid_option, bearer, full},
+                     std_2_of_5_decor:paint(Symbol, #{bearer => full})),
+    ?assertException(error, {invalid_option, bearer, horizontal},
+                     std_2_of_5_decor:paint(Symbol, #{bearer => horizontal})),
+    ?assertException(error, {invalid_option, bearer_thickness, 3},
+                     std_2_of_5_decor:paint(Symbol, #{bearer_thickness => 3})).
 
 %%%===================================================================
 %%% The helpers

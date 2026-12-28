@@ -17,7 +17,7 @@ Barcode image generator for Erlang/OTP. Each symbology has an encoder module and
 | Standard 2 of 5 + check digit | `std_2_of_5_crc` | `std_2_of_5_crc_decor` | digits; check digit added |
 | Interleaved 2 of 5 | `interl_2_of_5` | `interl_2_of_5_decor` | digits; odd length padded with a leading `0` |
 | Interleaved 2 of 5 + check digit | `interl_2_of_5_crc` | `interl_2_of_5_crc_decor` | digits; check digit added |
-| ITF-14 | `itf_14` | `itf_14_decor` | 14 digits with a valid check digit; bearer bars included |
+| ITF-14 | `itf_14` | `itf_14_decor` | 14 digits with a valid check digit; the decorator closes the bearer frame |
 
 ## How to use
 
@@ -39,7 +39,7 @@ ok
 ```
 
 - `encode/1` uses all defaults; `encode/2` takes an options map. `qrcode` and `pdf417` return a **list** of symbols (one per symbol of a set); all other encoders return one symbol.
-- A symbol is `{Width, Height, Bitmap, Info}`: dimensions in modules, `Bitmap` is a bitstring with `1` = dark module, `Info` is a map of what the encoder settled on. Decorators read `Info` (for example `text` for human-readable text and `bearer_zone` for ITF-14); they never change the module pattern.
+- A symbol is `{Width, Height, Bitmap, Info}`: dimensions in modules, `Bitmap` is a bitstring with `1` = dark module, `Info` is a map of what the encoder settled on. Decorators read `Info` (for example `text` for human-readable text); they never change the module pattern.
 - `Decorator:paint(Symbol, Options)` returns `{PixelWidth, PixelHeight, Samples}` — 3 RGB bytes per pixel, rows in order. Write it with `png:save_rgb/4`, or get the PNG binary with `png:rgb_to_png/3`. To write the raw module bitmap as a 1-bit PNG, use `png:save/6` (`png:save("qr.png", W, H, B, grayscale, 1)`).
 - Unknown or out-of-range option keys and values **raise errors** instead of falling back to defaults; see [Errors](#errors).
 
@@ -205,7 +205,7 @@ Uses the same painting engine as the 2-of-5 decorators (`itf_decor`):
 | `scale` | `1..64` px/module | `4` | |
 | `bar_height` | `1..` modules | `30` | Bar body height |
 | `hri` | `true`, `false` | `false` | Human-readable text under the bars |
-| `bearer` | `auto` only | `auto` | Explicit thickness is refused: Code 128 has no bearer zone |
+| `bearer` | refused | — | Code 128 has no bearer bars; any bearer setting raises an error |
 | `background` | `{R, G, B}` | `{255,255,255}` | Must be lighter than `foreground` |
 | `foreground` | `{R, G, B}` | `{0,0,0}` | Must be darker than `background` |
 
@@ -301,7 +301,7 @@ None: all five encoders take `encode/1` only, return `{Width, 1, Bitmap, Info}` 
 | `std_2_of_5_crc` | digits; appends mod-10 check digit | `text` (with check digit) |
 | `interl_2_of_5` | digits; odd length padded with a leading `0` | `text` (padded) |
 | `interl_2_of_5_crc` | digits; check digit computed before padding | `text` (padded, with check digit) |
-| `itf_14` | exactly 14 digits, valid mod-10 check digit (else `{invalid_check_digit, Text}`) | `text`, `bearer_zone => 5` |
+| `itf_14` | exactly 14 digits, valid mod-10 check digit (else `{invalid_check_digit, Text}`) | `text` |
 
 #### Decorator Options
 
@@ -311,7 +311,8 @@ None: all five encoders take `encode/1` only, return `{Width, 1, Bitmap, Info}` 
 |---|---|---|---|
 | `scale` | `1..64` px/module | `4` | |
 | `bar_height` | `1..` modules | `30` | Bar body height |
-| `bearer` | `auto`, `0..64` modules | `auto` | Explicit value only for symbols with `bearer_zone` (ITF-14); adds bands above and below |
+| `bearer` | `full`, `horizontal` | `full` | ITF-14 only: the frame of vertical and horizontal bars, or the bands alone. Refused for the other symbols |
+| `bearer_thickness` | `0..64` modules | `5` | Thickness of the bearer bars; ITF-14 only |
 | `hri` | `true`, `false` | `false` | OCR-B digits under the bars |
 | `background` | `{R, G, B}` | `{255,255,255}` | Must be lighter than `foreground` |
 | `foreground` | `{R, G, B}` | `{0,0,0}` | Must be darker than `background` |

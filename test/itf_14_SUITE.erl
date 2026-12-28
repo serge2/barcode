@@ -47,10 +47,10 @@ end_per_testcase(_Case, _Config) ->
 
 %% The shape the coder reports is the shape of the row it made: fourteen
 %% digits make seven pairs of fifteen modules, the start and the stop pattern
-%% add nine, the quiet zone ten on each hand, and the bearer bars five on each
-%% hand as well.  The numbers below are the ones the symbology gives, not the
-%% ones read back from the coder, so a change of a module table shows up here
-%% as a failure.
+%% add nine, and the quiet zone ten on each hand.  The bearer bars are no
+%% longer the coder's: the decorator closes the frame around the row.  The
+%% numbers below are the ones the symbology gives, not the ones read back
+%% from the coder, so a change of a module table shows up here as a failure.
 symbol_shape(_Config) ->
     lists:foreach(
       fun({Text, Width}) ->
@@ -60,18 +60,16 @@ symbol_shape(_Config) ->
       end,
       accepted()).
 
-%% The row carries the bearer bars the coder is asked for: five dark modules
-%% at each end of it.  Its map names the text the bars spell and the
-%% thickness of those bars, which is what the decorator needs to close the
-%% frame around the symbol.
+%% The row is the body of the symbol between its quiet zones: the bearer bars
+%% belong to the decorator now, and the map of the symbol names the text only.
 the_row_of_the_symbol(_Config) ->
     {Width, 1, Bitmap, Info} = itf_14:encode(<<"00000000000000">>),
     Bits = [Bit || <<Bit:1>> <= Bitmap],
-    ?assertEqual(lists:duplicate(5, 1), lists:sublist(Bits, 5)),
-    ?assertEqual(lists:duplicate(5, 1), lists:reverse(lists:sublist(lists:reverse(Bits), 5))),
+    ?assertEqual(lists:duplicate(10, 0), lists:sublist(Bits, 10)),
+    ?assertEqual(lists:duplicate(10, 0), lists:reverse(lists:sublist(lists:reverse(Bits), 10))),
     ?assertEqual(<<"00000000000000">>, maps:get(text, Info)),
-    ?assertEqual(5, maps:get(bearer_zone, Info)),
-    ?assertEqual(165, Width).
+    ?assertEqual(false, maps:is_key(bearer_zone, Info)),
+    ?assertEqual(155, Width).
 
 %% The text is a GTIN-14, and the fourteenth digit closes it: the modulo 10
 %% of GS1 7.9, weight 3 on the digit next to the check digit.  A number whose
@@ -106,4 +104,4 @@ incorrect_text(_Config) ->
 
 %% {Text, Width}.
 accepted() ->
-    [{<<"00000000000000">>, 165}].
+    [{<<"00000000000000">>, 155}].

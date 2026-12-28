@@ -23,17 +23,13 @@
 
 -define(QUIET_ZONE_SIZE, 10).
 
-%% The thickness of the bearer bars, in modules: the two vertical bars at the
-%% ends of the symbol, and the horizontal ones the decorator draws above and
-%% below the body.
--define(BEARER_ZONE_SIZE, 5).
-
-%% The coder answers with one row of modules — the bearer bars at the ends
-%% included — and the text it encoded; the height, the bearer band and the
-%% colors are the business of `itf_14_decor'.  The text is a GTIN-14, the
-%% fourteen digits closed by the check digit of GS1 7.9: a number that does
-%% not close is refused, since a carton carrying a wrong check digit is a
-%% carton no reader accepts.
+%% The coder answers with one row of modules — the body of the symbol between
+%% its quiet zones — and the text it encoded; the height, the bearer bars and
+%% the colors are the business of `itf_14_decor', which closes the frame of an
+%% ITF-14 carton around the row.  The text is a GTIN-14, the fourteen digits
+%% closed by the check digit of GS1 7.9: a number that does not close is
+%% refused, since a carton carrying a wrong check digit is a carton no reader
+%% accepts.
 -spec encode(Text) -> {Width, Height, BarCodeBitmap, Info} | no_return() when
   Text :: binary(), Width :: pos_integer(),
   Height :: pos_integer(), BarCodeBitmap :: bitstring(), Info :: map().
@@ -46,10 +42,8 @@ encode(Text) ->
     Values = [value(Ch, ?CHARSET) || Ch <- Chars],
     check_digit:valid(Values) orelse error({invalid_check_digit, Text}),
     Bitstring = loop(Chars, [], gen_code(?START_SCHEMA)),
-    BitstringWithBearerZone = <<-1:?BEARER_ZONE_SIZE, Bitstring/bits, -1:?BEARER_ZONE_SIZE>>,
-    Width = bit_size(BitstringWithBearerZone),
-    {Width, 1, BitstringWithBearerZone,
-     #{text => Text, bearer_zone => ?BEARER_ZONE_SIZE}}.
+    Width = bit_size(Bitstring),
+    {Width, 1, Bitstring, #{text => Text}}.
 
 loop([Ch1, Ch2 | Rest], Values, BinAcc) ->
     Value1 = value(Ch1, ?CHARSET),

@@ -13,44 +13,72 @@
 %% leaves the human readable interpretation of this symbology to the
 %% application, so the engine only asks whether it is wanted at all.
 %%
-%% A symbol whose map carries `bearer_zone' gets the bearer bars of an ITF-14
-%% carton: the two vertical bars are already in the row the coder answered
-%% with, and the engine adds the horizontal band above the body and the one
-%% below it.  The frame closes the body off, and the digits of the text stand
-%% under the lower band, spread across the room between the vertical bars.
-%% GS1 5.3.2.4 asks the frame to surround the symbol together with its quiet
-%% zones, and leaves at least 1.02 millimetre between the lower band and the
-%% human readable characters — that is the gap of one module the engine keeps.
+%% The bearer bars belong to the symbology, not to the row of modules: the
+%% engine adds them itself, for the symbols that carry them and only for
+%% those.  `bearer => full' closes the frame of an ITF-14 carton — the two
+%% vertical bars at the ends of the row and the horizontal band above the
+%% body and the one below it; `bearer => horizontal' draws the bands alone.
+%% The digits of the text stand under the lower band, spread across the room
+%% between the vertical bars.  GS1 5.3.2.4 asks the frame to surround the
+%% symbol together with its quiet zones, and leaves at least 1.02 millimetre
+%% between the lower band and the human readable characters — that is the gap
+%% of one module the engine keeps.  A symbol of another symbology has no
+%% bearer bars, and a bearer setting given to it is refused.
 %%
 %% The settings are:
 %% the scale             - pixels per module
 %% the bar_height        - the body of the bars, in modules
-%% the bearer            - the thickness of the horizontal bands, in modules,
-%%                         or `auto' to take it from the map of the symbol
+%% the bearer            - `full' for the frame of vertical and horizontal
+%%                         bars, `horizontal' for the bands alone
+%% the bearer_thickness  - the thickness of the bearer bars, in modules
 %% the background        - the color of a light module
 %% the foreground        - the color of a dark module and of the text
 %% the hri               - whether to write the encoded digits under the bars
 
--export([paint/2]).
+-export([paint/2, paint/3]).
 
 -type color() :: {0..255, 0..255, 0..255}.
 
 
+%% The entry of a decorator whose symbology has no bearer bars: a bearer
+%% setting given to it is refused, whatever the value.
 -spec paint({pos_integer(), pos_integer(), bitstring(), map()}, map()) ->
         {pos_integer(), pos_integer(), binary()} | no_return().
-paint({Width, 1, Bitmap, Info}, Options) ->
+paint(Symbol, Options) ->
+    paint(Symbol, Options, false).
+
+%% The entry of a decorator whose symbology carries bearer bars.  The third
+%% argument tells the engine the symbol supports them; the `bearer' and
+%% `bearer_thickness' settings then choose the frame.
+-spec paint({pos_integer(), pos_integer(), bitstring(), map()}, map(), boolean()) ->
+        {pos_integer(), pos_integer(), binary()} | no_return().
+paint({_Width, 1, Bitmap, Info}, Options, BearerSupported) ->
+    check_bearer(Options, BearerSupported),
     O = check_colors(parse_options(Options)),
-    check_bearer(O, Info),
     Scale = maps:get(scale, O),
     BarHeight = maps:get(bar_height, O) * Scale,
     Foreground = maps:get(foreground, O),
     Background = maps:get(background, O),
-    ImageWidth = Width * Scale,
-    BearerModules = bearer_modules(maps:get(bearer, O), Info),
-    Bearer = BearerModules * Scale,
-    Columns = bearer_columns(Bitmap, Info),
+    %% A symbol of another symbology carries no bearer bars, whatever the
+    %% settings say; the settings of its own decorator were refused above.
+    Mode = case BearerSupported of
+               false -> none;
+               true -> maps:get(bearer, O)
+           end,
+    Thickness = maps:get(bearer_thickness, O),
+    %% The vertical bars are Thickness dark modules at each end of the row;
+    %% `-1' in Thickness bits is all ones, the dark of the row.
+    {Row, Columns} = case Mode of
+                         full -> {<<-1:Thickness, Bitmap/bits, -1:Thickness>>, Thickness};
+                         _ -> {Bitmap, 0}
+                     end,
+    Bearer = case Mode of
+                 none -> 0;
+                 _ -> Thickness * Scale
+             end,
+    ImageWidth = bit_size(Row) * Scale,
     Text = maps:get(text, Info, undefined),
-    TextRows = text_rows(Text, Bitmap, Scale, O, ImageWidth, Columns, BarHeight div 2),
+    TextRows = text_rows(Text, Row, Scale, O, ImageWidth, Columns, BarHeight div 2),
     TextHeight = length(TextRows),
     Gap = case TextRows of
               [] -> 0;
@@ -58,14 +86,14 @@ paint({Width, 1, Bitmap, Info}, Options) ->
           end,
     Rows = lists:append(
              [[solid_row(ImageWidth, Foreground) || _ <- lists:seq(1, Bearer)],
-              [bar_row(Bitmap, Scale, Foreground, Background)
+              [bar_row(Row, Scale, Foreground, Background)
                || _ <- lists:seq(1, BarHeight)],
               [solid_row(ImageWidth, Foreground) || _ <- lists:seq(1, Bearer)],
               [solid_row(ImageWidth, Background) || _ <- lists:seq(1, Gap)],
               TextRows]),
     {ImageWidth, Bearer + BarHeight + Bearer + Gap + TextHeight,
      iolist_to_binary(Rows)};
-paint({_, Height, _, _}, _Options) when Height =/= 1 ->
+paint({_, Height, _, _}, _Options, _BearerSupported) when Height =/= 1 ->
     error({invalid_symbol, Height}).
 
 %%% ===================================================================
@@ -76,7 +104,8 @@ paint({_, Height, _, _}, _Options) when Height =/= 1 ->
 options() ->
     #{scale => 4,
       bar_height => 30,
-      bearer => auto,
+      bearer => full,
+      bearer_thickness => 5,
       background => {255, 255, 255},
       foreground => {0, 0, 0},
       hri => false}.
@@ -92,10 +121,12 @@ check_option(bar_height, Value, Acc) when is_integer(Value), Value >= 1 ->
     Acc#{bar_height => Value};
 check_option(hri, Value, Acc) when is_boolean(Value) ->
     Acc#{hri => Value};
-check_option(bearer, auto, Acc) ->
-    Acc#{bearer => auto};
-check_option(bearer, Value, Acc) when is_integer(Value), Value >= 0, Value =< 64 ->
-    Acc#{bearer => Value};
+check_option(bearer, full, Acc) ->
+    Acc#{bearer => full};
+check_option(bearer, horizontal, Acc) ->
+    Acc#{bearer => horizontal};
+check_option(bearer_thickness, Value, Acc) when is_integer(Value), Value >= 0, Value =< 64 ->
+    Acc#{bearer_thickness => Value};
 check_option(background, Value, Acc) ->
     check_color(background, Value, Acc);
 check_option(foreground, Value, Acc) ->
@@ -120,16 +151,24 @@ check_colors(#{foreground := Foreground, background := Background} = O) ->
 shade({R, G, B}) ->
     (2990 * R + 5870 * G + 1140 * B) div 10000.
 
-%% The horizontal bands belong to a symbol which has a bearer zone; a caller
-%% may name their thickness for such a symbol, but not ask for bands around a
-%% symbol which has none.
-check_bearer(O, Info) ->
-    case maps:get(bearer, O) of
-        auto ->
-            ok;
-        _ ->
-            maps:get(bearer_zone, Info, 0) =/= 0
-                orelse error({invalid_option, bearer, maps:get(bearer, O)})
+%% The bearer bars belong to the symbology of the symbol, not to its settings:
+%% a symbol which carries none refuses a bearer setting, whatever the value,
+%% since a frame around a symbol which has no bearer bars is a lie on a
+%% carton.  The settings of a symbol which carries them were checked by the
+%% parser already.
+check_bearer(_Options, true) ->
+    ok;
+check_bearer(Options, false) ->
+    case maps:take(bearer, Options) of
+        {Value, _Rest} ->
+            error({invalid_option, bearer, Value});
+        error ->
+            case maps:take(bearer_thickness, Options) of
+                {Value, _Rest} ->
+                    error({invalid_option, bearer_thickness, Value});
+                error ->
+                    ok
+            end
     end.
 
 
@@ -145,26 +184,6 @@ check_color(Name, Value, _Acc) ->
 %%% ===================================================================
 %%% The painting
 %%% ===================================================================
-
-%% The thickness of the horizontal bands: what the caller asks for, or what
-%% the map of the symbol says.  GS1 5.3.2.4 knows two cases, a band of 4.83
-%% millimetre for a printing plate and one of at least twice the narrow bar
-%% for a plateless method, so the caller may name the thickness itself.
--spec bearer_modules(auto | non_neg_integer(), map()) -> non_neg_integer().
-bearer_modules(auto, Info) -> maps:get(bearer_zone, Info, 0);
-bearer_modules(Modules, _Info) -> Modules.
-
-%% The vertical bars the row of the coder already carries: the dark run at its
-%% two ends.  A symbol without a bearer zone has none, even though its first
-%% module is dark — that one is a bar of the body.
--spec bearer_columns(bitstring(), map()) -> non_neg_integer().
-bearer_columns(Bitmap, Info) ->
-    case maps:get(bearer_zone, Info, 0) of
-        0 ->
-            0;
-        _ ->
-            length(lists:takewhile(fun(B) -> B =:= 1 end, [B || <<B:1>> <= Bitmap]))
-    end.
 
 %% One row of the body: every module becomes a block of `Scale' pixels.
 -spec bar_row(bitstring(), pos_integer(), color(), color()) -> iolist().
