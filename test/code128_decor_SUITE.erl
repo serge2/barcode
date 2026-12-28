@@ -14,6 +14,7 @@
          the_bars_are_the_symbol/1,
          the_digits_stand_under_the_bars/1,
          the_text_is_never_taller_than_the_bars/1,
+         the_size_of_the_text_can_be_named/1,
          the_settings_of_a_symbol_it_has_not_are_refused/1,
          a_text_of_letters_is_drawn/1,
          a_text_of_control_characters_leaves_the_bars_alone/1]).
@@ -21,6 +22,7 @@
 -spec all() -> [atom()].
 all() -> [picture_size,
           the_text_is_never_taller_than_the_bars,
+          the_size_of_the_text_can_be_named,
           the_settings_of_a_symbol_it_has_not_are_refused,
           the_bars_are_the_symbol,
           the_digits_stand_under_the_bars,
@@ -105,15 +107,41 @@ a_text_of_letters_is_drawn(_Config) ->
 
 %% The size of the text follows the room its characters have, but a symbol of
 %% one or two of them has a wide room and no right to a giant glyph: the band
-%% of the text stays under half the height of the bars.
+%% of the text stays under three tenths of the height of the bars.
 the_text_is_never_taller_than_the_bars(_Config) ->
     Scale = 4,
     BarHeight = 20 * Scale,
     lists:foreach(fun(Text) ->
         {_, Plain, _} = paint(Text, #{scale => Scale, bar_height => 20}),
         {_, WithText, _} = paint(Text, #{scale => Scale, bar_height => 20, hri => true}),
-        ?assert(WithText - Plain =< BarHeight div 2 + Scale)
+        ?assert(WithText - Plain =< BarHeight * 3 div 10 + Scale)
     end, [<<"A">>, <<128, 159, 160, 255>>, <<"0123456789">>]).
+
+%% The caller may name the height of the letters, in modules, to bound the
+%% auto size: the band of the text stays under the named height, and the
+%% width of the symbol guards the text from overflowing it even then.  A size
+%% which eats the room a scanner needs — more than half the height of the
+%% bars — is refused.
+the_size_of_the_text_can_be_named(_Config) ->
+    Scale = 4,
+    {_, Plain, _} = paint(<<"12">>, #{scale => Scale, bar_height => 20}),
+    {_, Auto, _} = paint(<<"12">>, #{scale => Scale, bar_height => 20, hri => true}),
+    {_, Small, _} = paint(<<"12">>, #{scale => Scale, bar_height => 20,
+                                      hri => true, hri_size => 3}),
+    ?assert(Small > Plain),
+    ?assert(Small - Plain =< 3 * Scale + Scale),
+    %% the auto band of a two-character symbol is taller than the named one
+    ?assert(Auto - Plain > Small - Plain),
+    %% the width guards a generous size too: ten modules on a symbol of
+    %% twenty digits give a band below the named height
+    {_, PlainLong, _} = paint(<<"01234567890123456789">>, #{scale => Scale, bar_height => 20}),
+    {_, Long, _} = paint(<<"01234567890123456789">>, #{scale => Scale, bar_height => 20,
+                                                       hri => true, hri_size => 10}),
+    ?assert(Long - PlainLong < 10 * Scale + Scale),
+    ?assertException(error, {invalid_option, hri_size, 11},
+                     paint(<<"12">>, #{bar_height => 20, hri => true, hri_size => 11})),
+    ?assertException(error, {invalid_option, hri_size, 0},
+                     paint(<<"12">>, #{hri => true, hri_size => 0})).
 
 %% A setting which asks for something the symbol does not have is refused, not
 %% quietly painted over: the bearer bands belong to a symbol with a bearer

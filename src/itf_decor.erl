@@ -8,8 +8,12 @@
 %% The text is drawn in the OCR-B face the EAN decorators use, spread across
 %% the width the bars occupy, one size for every character of it.  The room a
 %% group of characters has bounds the text from above only: a symbol of two
-%% characters has a wide room and no right to a giant glyph, so the engine also
-%% keeps the text under half the height of the bars.  The standard
+%% characters has a wide room and no right to a giant glyph, so the engine
+%% also keeps the text under three tenths of the height of the bars — the
+%% height rules the size, the width only guards it from overflowing the
+%% symbol.  A caller who wants the letters smaller names `hri_size'; a bigger
+%% size than half the height of the bars is refused, since the text may not
+%% eat the room a scanner needs.  The standard
 %% leaves the human readable interpretation of this symbology to the
 %% application, so the engine only asks whether it is wanted at all.
 %%
@@ -34,6 +38,7 @@
 %% the background        - the color of a light module
 %% the foreground        - the color of a dark module and of the text
 %% the hri               - whether to write the encoded digits under the bars
+%% the hri_size          - the height of the letters, in modules, or `auto'
 
 -export([paint/2, paint/3]).
 
@@ -54,7 +59,7 @@ paint(Symbol, Options) ->
         {pos_integer(), pos_integer(), binary()} | no_return().
 paint({_Width, 1, Bitmap, Info}, Options, BearerSupported) ->
     check_bearer(Options, BearerSupported),
-    O = check_colors(parse_options(Options)),
+    O = check_size(check_colors(parse_options(Options))),
     Scale = maps:get(scale, O),
     BarHeight = maps:get(bar_height, O) * Scale,
     Foreground = maps:get(foreground, O),
@@ -78,7 +83,14 @@ paint({_Width, 1, Bitmap, Info}, Options, BearerSupported) ->
              end,
     ImageWidth = bit_size(Row) * Scale,
     Text = maps:get(text, Info, undefined),
-    TextRows = text_rows(Text, Row, Scale, O, ImageWidth, Columns, BarHeight div 2),
+    %% The height the letters may not exceed: three tenths of the bars by
+    %% default, or the size a caller named.  The width of the symbol guards
+    %% the text from overflowing it in either case.
+    MaxHeight = case maps:get(hri_size, O) of
+                    auto -> BarHeight * 3 div 10;
+                    Modules -> Modules * Scale
+                end,
+    TextRows = text_rows(Text, Row, Scale, O, ImageWidth, Columns, MaxHeight),
     TextHeight = length(TextRows),
     Gap = case TextRows of
               [] -> 0;
@@ -108,7 +120,8 @@ options() ->
       bearer_thickness => 5,
       background => {255, 255, 255},
       foreground => {0, 0, 0},
-      hri => false}.
+      hri => false,
+      hri_size => auto}.
 
 -spec parse_options(map()) -> map().
 parse_options(Options) ->
@@ -121,6 +134,10 @@ check_option(bar_height, Value, Acc) when is_integer(Value), Value >= 1 ->
     Acc#{bar_height => Value};
 check_option(hri, Value, Acc) when is_boolean(Value) ->
     Acc#{hri => Value};
+check_option(hri_size, auto, Acc) ->
+    Acc#{hri_size => auto};
+check_option(hri_size, Value, Acc) when is_integer(Value), Value >= 1 ->
+    Acc#{hri_size => Value};
 check_option(bearer, full, Acc) ->
     Acc#{bearer => full};
 check_option(bearer, horizontal, Acc) ->
@@ -150,6 +167,16 @@ check_colors(#{foreground := Foreground, background := Background} = O) ->
 %% weighed on.
 shade({R, G, B}) ->
     (2990 * R + 5870 * G + 1140 * B) div 10000.
+
+%% The letters of the text may not eat the room a scanner needs: a size named
+%% by a caller which is bigger than half the height of the bars is refused,
+%% whatever the width of the symbol may allow.
+check_size(#{hri_size := Modules, bar_height := BarHeight} = O) when Modules =< BarHeight div 2 ->
+    O;
+check_size(#{hri_size := auto} = O) ->
+    O;
+check_size(#{hri_size := Modules}) ->
+    error({invalid_option, hri_size, Modules}).
 
 %% The bearer bars belong to the symbology of the symbol, not to its settings:
 %% a symbol which carries none refuses a bearer setting, whatever the value,
