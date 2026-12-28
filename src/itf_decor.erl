@@ -5,8 +5,10 @@
 %% reaching below the body — and the engine paints that row larger, in the
 %% colors a caller asks for, with the human readable digits written under it.
 %%
-%% The text is drawn in the OCR-B face the EAN decorators use, spread across
-%% the width the bars occupy, one size for every character of it.  The room a
+%% The text is drawn in the OCR-B face the EAN decorators use, one size for
+%% every character of it, and it stands in the middle of the width the bars
+%% occupy: the space between the characters follows the size of a glyph, not
+%% the width of the symbol, so a short text stays a short word.  The room a
 %% group of characters has bounds the text from above only: a symbol of two
 %% characters has a wide room and no right to a giant glyph, so the engine
 %% also keeps the text under three tenths of the height of the bars — the
@@ -22,8 +24,8 @@
 %% those.  `bearer => full' closes the frame of an ITF-14 carton — the two
 %% vertical bars at the ends of the row and the horizontal band above the
 %% body and the one below it; `bearer => horizontal' draws the bands alone.
-%% The digits of the text stand under the lower band, spread across the room
-%% between the vertical bars.  GS1 5.3.2.4 asks the frame to surround the
+%% The digits of the text stand under the lower band, in the middle of the
+%% room between the vertical bars.  GS1 5.3.2.4 asks the frame to surround the
 %% symbol together with its quiet zones, and leaves at least 1.02 millimetre
 %% between the lower band and the human readable characters — that is the gap
 %% of one module the engine keeps.  A symbol of another symbology has no
@@ -234,8 +236,8 @@ color_bytes({R, G, B}) ->
 %%% The text under the bars
 %%% ===================================================================
 
-%% The rows of the human readable text: the characters of the symbol spread
-%% across the room the text has, in the largest size that fits it.  The face
+%% The rows of the human readable text: the characters of the symbol set in
+%% the middle of the room the text has, in the largest size that fits it.  The face
 %% knows the digits and the printable characters of Latin-1, so a text is
 %% drawn as far as it speaks them; a character without a glyph — a control
 %% character of a code 128, say — is left out, and a text made only of them
@@ -253,7 +255,13 @@ text_rows(Text, Bitmap, Scale, O, ImageWidth, BearerModules, MaxHeight) ->
             [];
         true ->
             Span = text_span(Bitmap, Scale, BearerModules),
-            {W, H} = ocrb_text:fit_size([{bars, Chars}], #{bars => Span}, MaxHeight),
+            %% the room the glyphs alone have: the gaps between them are a
+            %% quarter of a glyph each, so the size is chosen for the glyphs
+            %% and the gaps together fill the room, not the glyphs alone
+            N = length(Chars),
+            {X0, X1} = Span,
+            Room = {X0, X0 + N * (X1 - X0) * 4 div (5 * N - 1)},
+            {W, H} = ocrb_text:fit_size([{bars, Chars}], #{bars => Room}, MaxHeight),
             Placements = spread(Chars, Span, W),
             Glyphs = ocrb_text:glyphs(Placements, W, H),
             [blend_row(ocrb_text:row(R, Placements, W, Glyphs, ImageWidth),
@@ -280,16 +288,19 @@ bars_span(Bitmap, Scale) ->
                                      [B || <<B:1>> <= Bitmap])],
     {hd(Dark) * Scale, (lists:last(Dark) + 1) * Scale}.
 
-%% The digits spread edge to edge across the span, the space between them
-%% shared out.
+%% The digits stand shoulder to shoulder in the middle of the room they have.
+%% The space between them follows the size of the glyph, not the width of the
+%% symbol: a short text stays a short word in the middle of the symbol rather
+%% than a line of digits spread from edge to edge.  A text wide enough to fill
+%% the room simply fills it.
 -spec spread([char()], {non_neg_integer(), non_neg_integer()}, pos_integer()) ->
         [{non_neg_integer(), char()}].
-spread([D], {X0, X1}, W) ->
-    [{X0 + max(0, X1 - X0 - W) div 2, D}];
 spread(Digits, {X0, X1}, W) ->
     N = length(Digits),
-    Slack = max(0, (X1 - X0) - N * W),
-    [{X0 + (Slack * I) div (N - 1) + I * W, D}
+    Gap = W div 4,
+    Total = N * W + (N - 1) * Gap,
+    From = X0 + max(0, (X1 - X0) - Total) div 2,
+    [{From + I * (W + Gap), D}
      || {I, D} <- lists:zip(lists:seq(0, N - 1), Digits)].
 
 %% One row of the text: the ink of the digits blended over the background.

@@ -210,7 +210,7 @@ Uses the same painting engine as the 2-of-5 decorators (`itf_decor`):
 | `background` | `{R, G, B}` | `{255,255,255}` | Must be lighter than `foreground` |
 | `foreground` | `{R, G, B}` | `{0,0,0}` | Must be darker than `background` |
 
-HRI is OCR-B text of the payload, printable Latin-1 only (control bytes are omitted). Its size follows the room the characters have but never exceeds three tenths of the bar height; `hri_size` bounds it further, and the width of the symbol always guards the text from overflowing it.
+HRI is OCR-B text of the payload, printable Latin-1 only (control bytes are omitted). It is centered under the bars and is not stretched to their width: the space between the letters follows their size. The size follows the room the characters have but never exceeds three tenths of the bar height; `hri_size` bounds it further, and the width of the symbol always guards the text from overflowing it.
 
 #### Examples
 
@@ -314,7 +314,7 @@ None: all five encoders take `encode/1` only, return `{Width, 1, Bitmap, Info}` 
 | `bar_height` | `1..` modules | `30` | Bar body height |
 | `bearer` | `full`, `horizontal` | `full` | ITF-14 only: the frame of vertical and horizontal bars, or the bands alone. Refused for the other symbols |
 | `bearer_thickness` | `0..64` modules | `5` | Thickness of the bearer bars; ITF-14 only |
-| `hri` | `true`, `false` | `false` | OCR-B digits under the bars |
+| `hri` | `true`, `false` | `false` | OCR-B digits centered under the bars, not stretched to their width |
 | `hri_size` | `1..bar_height/2` modules, `auto` | `auto` | Bounds the auto size of the digits |
 | `background` | `{R, G, B}` | `{255,255,255}` | Must be lighter than `foreground` |
 | `foreground` | `{R, G, B}` | `{0,0,0}` | Must be darker than `background` |
