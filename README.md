@@ -7,6 +7,7 @@ Barcode image generator for Erlang/OTP. Each symbology has an encoder module and
 | Code | Encoder | Decorator | Input |
 |---|---|---|---|
 | QR Code | `qrcode` | `qr_decor` | any binary or list of typed segments; 40 versions |
+| Micro QR Code | `micro_qr` | `micro_qr_decor` | any non-empty binary; versions M1..M4, one mode per symbol |
 | PDF417 / Macro PDF417 | `pdf417` | `pdf417_decor` | any binary or list of typed segments; up to 925 data codewords per symbol |
 | Code 128 | `code128` | `code128_decor` | any non-empty binary, ISO/IEC 8859-1 bytes `0..255`; plain, GS1 or AIM |
 | EAN-13 | `ean_13` | `ean_13_decor` | 12 digits; check digit added |
@@ -61,7 +62,7 @@ Encoder `qrcode`, decorator `qr_decor`. `info` contains `version`, `ecc_level`, 
 | `format` | `none`, `gs1`, `{aim, Indicator}` | `none` | `Indicator` is `0..99` or an ASCII letter code (`$A`); GS1/AIM input uses GS (`29`) between fields |
 | `eci` | `0..16777215` | `3` (ISO/IEC 8859-1) | Use `26` for UTF-8; bytes must already be in that encoding |
 
-Message input is either a binary (one `auto` segment) or a list of requests: `{numeric, Bin}`, `{alphanumeric, Bin}`, `{byte, Bin}`, `{byte, Eci, Bin}` (per-segment ECI), `{auto, Bin}` (coder chooses and switches modes). With `format => gs1` or `{aim, Ind}`, a binary is split on GS into fields; empty fields are refused. The coder writes the FNC1 format marker and folds separators into the data, but does not validate your GS1/AIM field table. With `structured => true` a single-symbol set still carries the structured-append header (20 bits). Micro QR and Kanji mode are not implemented.
+Message input is either a binary (one `auto` segment) or a list of requests: `{numeric, Bin}`, `{alphanumeric, Bin}`, `{byte, Bin}`, `{byte, Eci, Bin}` (per-segment ECI), `{auto, Bin}` (coder chooses and switches modes). With `format => gs1` or `{aim, Ind}`, a binary is split on GS into fields; empty fields are refused. The coder writes the FNC1 format marker and folds separators into the data, but does not validate your GS1/AIM field table. With `structured => true` a single-symbol set still carries the structured-append header (20 bits). Kanji mode is not implemented; Micro QR has its own encoder, `micro_qr`.
 
 #### Decorator Options
 
@@ -128,6 +129,52 @@ Real message/ECC cases (module bitmaps, upscaled for visibility):
 | structured append, part 1/3 | part 2/3 | part 3/3 |
 |---|---|---|
 | ![set1](docs/preview_qr_set_1.png) | ![set2](docs/preview_qr_set_2.png) | ![set3](docs/preview_qr_set_3.png) |
+
+### Micro QR Code
+
+Encoder `micro_qr`, decorator `micro_qr_decor`. The small brother of a QR Code symbol: one finder pattern in the upper left corner, timing patterns along the top row and the left column, a single copy of the format information, and a quiet zone of two modules. `info` contains `version` (`m1..m4`), `ecc_level` (`none`, `l`, `m`, `q`), `mask` (`0..3`), `size` (with quiet zone), `modules` (without), `quiet_zone`, and `recovery` — the number of modules the error correction can restore.
+
+#### Encoder Options
+
+| Option | Values | Default | Notes |
+|---|---|---|---|
+| `version` | `m1`, `m2`, `m3`, `m4` | smallest that fits | A text that does not fit the pinned version raises `{too_much_data, Version, Level}` |
+| `ecc_level` | `auto`, `l`, `m`, `q` | `auto` | `auto` takes the strongest level the chosen version offers; M1 has none (`none`), only M4 reaches `q` |
+| `quiet_zone` | `2..` modules | `2` | The symbology gives two, half of a QR Code symbol |
+
+The mode is picked from the text — the narrowest one that covers all of its characters — and one mode serves the whole symbol. Version M1 is numeric only, M2 adds alphanumeric, M3 and M4 add the byte mode; Kanji is not implemented.
+
+#### Decorator Options
+
+The decoration is the one of `qr_decor` (`scale`, `shape`, `gap`, `eye`, `antialias`, `background`, `foreground`); the painter finds the eyes at the corners of the symbol, so the single finder pattern of a Micro QR symbol is the only one it decorates.
+
+| Option | Values | Default | Notes |
+|---|---|---|---|
+| `gap` | `0..0.2` of a module | `0.0` | Wider raises `{invalid_option, gap, Value}`; ignored by `shape => rounded` tracks |
+| `eye` | `square`, `rounded` | `square` | `circle` raises `{invalid_option, eye, circle}` |
+| `logo_modules` | any | — | Refused: `{invalid_option, logo_modules, Modules}` |
+
+A reader finds the finder pattern by the ratio of the dark and light runs along the line it scans, and a round eye cuts the outer rows of that pattern short — the top row loses a module and a half on each hand, and that row is where the timing pattern begins. `eye => rounded` takes less than a module off those rows and is read without trouble.
+
+A gap between the modules is read up to a fifth of a module, and the readers we tried already took that size with a second attempt; a quarter of a module and more was not read at all, whether the modules were squares, discs, tracks or squircles.
+
+A place left for a logo is refused whatever the level: a symbol of 11 to 17 modules surrounded by two modules of nothing has no margin left for a hole in the middle, and a box of three modules by three in an M3 symbol — well inside what its recovery coding promises to bring back — was not read by either of the readers we tried.
+
+#### Examples
+
+```erlang
+1> S = micro_qr:encode(<<"01234567">>).
+#{width => 17,height => 17,bitmap => <<0,0,0,0,15,234,...>,
+  info => #{version => m2,ecc_level => m,mask => 1,size => 17,
+            modules => 13,quiet_zone => 2,recovery => 24}}
+
+2> {Width, Height, Samples} = micro_qr_decor:paint(S, #{scale => 8, shape => rounded}).
+3> file:write_file("micro_qr.png", png:rgb_to_png(Width, Height, Samples)).
+```
+
+| plain | `shape => rounded`, `gap => 0.15` | `eye => rounded` |
+|---|---|---|
+| ![plain](docs/micro_qr_plain.png) | ![rounded](docs/micro_qr_rounded.png) | ![eye](docs/micro_qr_eye.png) |
 
 ### PDF417
 
@@ -414,7 +461,7 @@ rebar3 dialyzer                     # type warnings
 ## Testing
 
 ```sh
-rebar3 ct                           # 195 Common Test cases across all modules
+rebar3 ct                           # 219 Common Test cases across all modules
 rebar3 cover                        # run the suites and report coverage (min 80%)
 rebar3 ct --suite=code128_SUITE     # one suite; add --suite=code128_decor_SUITE for another
 ```

@@ -336,8 +336,10 @@ module_shape(circle, 1, U, V, Gap, _Grid, _X, _Y) ->
 module_shape(squircle, 1, U, V, Gap, _Grid, _X, _Y) ->
     %% The squircle keeps its sides straight and rounds the corner by the
     %% fixed part of a module, 0.4 — deep enough that a module of four pixels
-    %% to a side no longer has a corner of its own at all.
-    Radius = min(0.4, 0.5 - Gap),
+    %% to a side no longer has a corner of its own at all.  A gap eats the
+    %% sides from both hands, so the cut is held below the half of what is
+    %% left: a radius of the whole half-side would be a disc, not a squircle.
+    Radius = min(0.4, 0.8 * (0.5 - Gap)),
     b2i(rounded(U, V, Gap, Gap, 1.0 - Gap, 1.0 - Gap, Radius));
 module_shape(rounded, Bit, U, V, _Gap, Grid, X, Y) ->
     b2i(track(Bit, U, V, corners(Grid, X, Y)));

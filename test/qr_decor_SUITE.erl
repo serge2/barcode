@@ -121,7 +121,15 @@ the_shapes_are_not_the_same(_Config) ->
     ?assert(Area(squircle) < Area(square)),
     ?assert(Area(circle) < Area(squircle)),
     ?assert(Area(squircle) < Area(rounded)),
-    ?assert(Area(rounded) < Area(square)).
+    ?assert(Area(rounded) < Area(square)),
+    %% A gap eats the sides of a module from both hands.  The cut of the
+    %% squircle follows, but stays short of the half of what is left, so
+    %% that the shape keeps its straight sides and is not the disc.
+    Wide = 20,
+    ?assert(paint(#{scale => Wide, shape => squircle, gap => 0.2,
+                    antialias => false}) =/=
+            paint(#{scale => Wide, shape => circle, gap => 0.2,
+                    antialias => false})).
 
 %% A gap leaves the background between the modules: the middle of a dark
 %% module stays dark, its corner, which the module no longer covers, does
