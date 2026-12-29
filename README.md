@@ -189,6 +189,7 @@ Encoder `pdf417`, decorator `pdf417_decor`. Returns a list of one or more symbol
 | `columns` | `1..30` | smallest that fits | |
 | `row_height` | `3..100` modules | `5` | Image geometry only; standard minimum is 3 |
 | `quiet_zone` | `2..100` modules | `10` | Image geometry only |
+| `compact` | `true`, `false` | `false` | Compact PDF417 (5.12, annex G): the right row indicator is left out of every row and the stop sign is cut to its first module — 34 modules shorter per row |
 | `structured` | `true`, `false` | `false` | Macro PDF417 set; requires both `rows` and `columns` |
 | `macro_file_name` | binary | not written | Macro control-block field (designator 0) |
 | `macro_sender` | binary | not written | Macro field (3) |
@@ -196,7 +197,9 @@ Encoder `pdf417`, decorator `pdf417_decor`. Returns a list of one or more symbol
 | `macro_timestamp` | integer ≥ 0 | not written | Macro field (2) |
 | `macro_checksum` | `true`, `false` | `false` | Adds CRC-16 of the whole file (6) |
 
-Message input is a binary (one `auto` segment) or a list of `{text, Bin}`, `{digit, Bin}`, `{byte, Bin}`, `{byte, Eci, Bin}` (`Eci` in `0..811799`), `{auto, Bin}`. One symbol holds at most 925 data codewords; a pinned matrix is never enlarged (`{too_small_matrix, ...}`, `{too_much_ecc, ...}`, `no_matrix/3`). In a Macro set every symbol has the same matrix; automatic level for a set is 5, for a single symbol with a pinned matrix the strongest fitting level. Macro fields are written once in the first symbol. Generalized interpretation (GLI), compact form, composite component and reader initialization codeword 921 are not implemented.
+Message input is a binary (one `auto` segment) or a list of `{text, Bin}`, `{digit, Bin}`, `{byte, Bin}`, `{byte, Eci, Bin}` (`Eci` in `0..811799`), `{auto, Bin}`. One symbol holds at most 925 data codewords; a pinned matrix is never enlarged (`{too_small_matrix, ...}`, `{too_much_ecc, ...}`, `no_matrix/3`). In a Macro set every symbol has the same matrix; automatic level for a set is 5, for a single symbol with a pinned matrix the strongest fitting level. Macro fields are written once in the first symbol. Generalized interpretation (GLI), the composite component and the reader initialization codeword 921 are not implemented.
+
+With `compact => true` the symbol is a Compact PDF417 of annex G: every row keeps its left indicator and its data, but loses the right indicator, and the stop sign is cut to the bar of one module that opens it. The matrix, the level and the codewords stay as they were, so an ordinary reader reads the symbol; each row is 34 modules narrower. Annex G itself warns that a compact symbol of fewer than six rows carries the number of columns in a single codeword that the error correction does not cover — the coder does not forbid such a symbol, but it is the most fragile one there is.
 
 #### Decorator Options
 

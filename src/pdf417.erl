@@ -21,6 +21,11 @@
 %   (5.9.2)                                 - yes
 % The clusters, the row indicators, the start and the stop signs
 %   (5.3.2, 5.11)                           - yes
+% Compact PDF417, the shortened ends of the rows (5.12, annex G): the right
+%   row indicator of every row is left out and the stop sign is cut to its
+%   first module, a bar one module wide.  The rows keep their left indicator,
+%   so the symbol is read by an ordinary reader.
+%                                           - yes, the option `compact'
 % The quiet zone around the symbol, 10 modules on all four sides by default
 %   (5.8.3)                                 - yes, the option `quiet_zone'
 %
@@ -35,8 +40,6 @@
 %
 % What the coder does not do:
 % GLI, the generalized interpretation of 5.5 and Appendix M
-%                                           - no
-% Compact PDF417, the shortened ends of the rows (5.12)
 %                                           - no
 % The composite component: the linkage flags 918 and 920 (5.4.1.5)
 %                                           - no
@@ -80,7 +83,7 @@
          macro_block/4,
          %% The row indicators are exported only for the test suite, which
          %% checks them against the formulas of 5.11.3.
-         add_row_indicators/6
+         add_row_indicators/7
         ]).
 
 -export_type([symbol/0]).
@@ -96,6 +99,8 @@
           columns => pos_integer(), % 4.5 d) 2): 1..30 columns.  Both are
           row_height => pos_integer(), % both are asked for in a set
           quiet_zone => pos_integer(), % 5.8.2, 5.8.3: the height of a row
+          compact => boolean(),        % 5.12, annex G: the short ends of
+                                       % the rows
           macro_file_name => binary(), % and the zone around the symbol
           macro_sender => binary(),    % the fields of table H.1, asked
           macro_addressee => binary(), % for by the caller and written into
@@ -133,6 +138,7 @@
                          ecc_level => ecc_level(),
                          row_height => pos_integer(),
                          quiet_zone => pos_integer(),
+                         compact => boolean(),
                          data => non_neg_integer(),
                          ecc => non_neg_integer(),
                          recovery => non_neg_integer()}.
@@ -145,7 +151,8 @@
                   ecc_level => ecc_level(),
                   pads => non_neg_integer(),
                   row_height => pos_integer(),
-                  quiet_zone => pos_integer()}.
+                  quiet_zone => pos_integer(),
+                  compact => boolean()}.
 
 %% The sequences of bars and spaces of the 929 codewords of the three
 %% clusters, the table A.1 of Annex A: every row is the codeword value with
@@ -1345,6 +1352,7 @@
           columns => undefined,
           row_height => ?ROW_HEIGHT,
           quiet_zone => ?QUIET_ZONE,
+          compact => false,
           macro_file_name => undefined,
           macro_sender => undefined,
           macro_addressee => undefined,
@@ -1403,6 +1411,8 @@ check_option(quiet_zone, Value, Acc) when is_integer(Value),
                                           Value >= ?MIN_QUIET_ZONE,
                                           Value =< ?MAX_QUIET_ZONE ->
     Acc#{quiet_zone => Value};
+check_option(compact, Value, Acc) when is_boolean(Value) ->
+    Acc#{compact => Value};
 check_option(macro_file_name, Value, Acc) when is_binary(Value) ->
     Acc#{macro_file_name => Value};
 check_option(macro_sender, Value, Acc) when is_binary(Value) ->
@@ -1454,7 +1464,8 @@ plan(DataSize, ControlSize, Options) ->
               ecc_level => Level,
               pads => Area - DataSize - ControlSize - 1 - ecc_size(Level),
               row_height => maps:get(row_height, Options, ?ROW_HEIGHT),
-              quiet_zone => maps:get(quiet_zone, Options, ?QUIET_ZONE)};
+              quiet_zone => maps:get(quiet_zone, Options, ?QUIET_ZONE),
+              compact => maps:get(compact, Options, false)};
         [] ->
             error(no_matrix(DataSize, ControlSize, Options))
     end.
@@ -1547,7 +1558,8 @@ no_matrix(DataSize, ControlSize, Options) ->
 -spec symbol([0..928], [0..928], plan()) -> symbol().
 symbol(Codewords, Control, #{rows := RowsNum, columns := ColsNum,
                              ecc_level := EccLevel, pads := PadsNum,
-                             row_height := RowHeight, quiet_zone := QuietZone}) ->
+                             row_height := RowHeight, quiet_zone := QuietZone,
+                             compact := Compact}) ->
     Pads = lists:duplicate(PadsNum, ?CODEWORD_PAD),
     % 5.2.3 a) and 5.6: the symbol length descriptor carries the total number
     % of data codewords, the padding codewords included, so it can only be
@@ -1559,12 +1571,13 @@ symbol(Codewords, Control, #{rows := RowsNum, columns := ColsNum,
     EccCodewords = calc_ecc(DataAndPad, EccLevel),
     FullCodewords = DataAndPad ++ EccCodewords,
     BitmapList = encode_codewords(ColsNum, RowsNum, EccLevel, FullCodewords,
-                                  RowHeight, QuietZone),
+                                  RowHeight, QuietZone, Compact),
     Width = bit_size(hd(BitmapList)),
     Height = length(BitmapList),
     #{width => Width, height => Height, bitmap => list_to_bitstring(BitmapList),
       info => #{rows => RowsNum, columns => ColsNum, ecc_level => EccLevel,
                 row_height => RowHeight, quiet_zone => QuietZone,
+                compact => Compact,
                 data => length(DataAndPad), ecc => length(EccCodewords),
                 recovery => recovery(EccLevel)}}.
 
@@ -2135,15 +2148,20 @@ bytes_to_base900(Integer, Acc) ->
 
 
 -spec encode_codewords(1..30, 3..90, ecc_level(), [0..928],
-                       pos_integer(), pos_integer()) -> [bitstring()].
-encode_codewords(Cols, Rows, EccLevel, Codewords, RowHeight, QuietZone) ->
+                       pos_integer(), pos_integer(), boolean()) -> [bitstring()].
+encode_codewords(Cols, Rows, EccLevel, Codewords, RowHeight, QuietZone, Compact) ->
     RowsList = split_rows(Cols, Codewords),
     StartBits = schema_to_bits(?START_SCHEMA),
-    StopBits = schema_to_bits(?STOP_SCHEMA),
+    % annex G: a compact symbol cuts the stop sign down to the bar of one
+    % module that opens it, and leaves the rest of it out.
+    StopBits = case Compact of
+                   true -> <<1:1>>;
+                   false -> schema_to_bits(?STOP_SCHEMA)
+               end,
     {Bitmaps, _} =
         lists:mapfoldl(fun(Row, RowNum) ->
                                ClusterNum = (RowNum - 1) rem 3, % 0 - 2
-                               RowWithMeta = add_row_indicators(ClusterNum, RowNum, Row, Cols, Rows, EccLevel),
+                               RowWithMeta = add_row_indicators(ClusterNum, RowNum, Row, Cols, Rows, EccLevel, Compact),
                                RowSchemas = [translate(ClusterNum, R) || R <- RowWithMeta],
                                RowBits = encode_row(RowSchemas),
                                % 5.8.3: quiet zone at the left and at the
@@ -2165,22 +2183,30 @@ split_rows(RowSize, List) ->
     [Row | split_rows(RowSize, Rest)].
 
 
--spec add_row_indicators(0..2, 1..90, [0..928], 1..30, 3..90, ecc_level()) -> [0..928].
-add_row_indicators(0 = _ClusterNum, RowNum, Row, Cols, Rows, _EccLevel) ->
+%% The row indicators of a row, the left one in front of the data (5.11).
+%% A compact symbol (annex G) leaves the right indicator out; the left one
+%% stays, and with it the number of rows, the number of columns and the
+%% level, so an ordinary reader still reads the symbol.
+-spec add_row_indicators(0..2, 1..90, [0..928], 1..30, 3..90, ecc_level(),
+                         boolean()) -> [0..928].
+add_row_indicators(0 = _ClusterNum, RowNum, Row, Cols, Rows, _EccLevel, Compact) ->
     Li = 30 * ((RowNum - 1) div 3) + (Rows - 1) div 3,
     Ri = 30 * ((RowNum - 1) div 3) + (Cols - 1),
-    [Li | Row] ++ [Ri];
+    [Li | Row] ++ right(Ri, Compact);
 
-add_row_indicators(1 = _ClusterNum, RowNum, Row, _Cols, Rows, EccLevel) ->
+add_row_indicators(1 = _ClusterNum, RowNum, Row, _Cols, Rows, EccLevel, Compact) ->
     Li = 30 * ((RowNum - 1) div 3) + EccLevel * 3 + (Rows - 1) rem 3,
     Ri = 30 * ((RowNum - 1) div 3) + (Rows - 1) div 3,
-    [Li | Row] ++ [Ri];
+    [Li | Row] ++ right(Ri, Compact);
 
-add_row_indicators(2 = _ClusterNum, RowNum, Row, Cols, Rows, EccLevel) ->
+add_row_indicators(2 = _ClusterNum, RowNum, Row, Cols, Rows, EccLevel, Compact) ->
     Li = 30 * ((RowNum - 1) div 3) +  (Cols - 1),
     Ri = 30 * ((RowNum - 1) div 3) + EccLevel * 3 + (Rows - 1) rem 3,
-    [Li | Row] ++ [Ri].
+    [Li | Row] ++ right(Ri, Compact).
 
+
+right(_Ri, true) -> [];
+right(Ri, false) -> [Ri].
 
 encode_row(Schemas) ->
     lists:foldl(fun(Schema, BitsAcc) ->

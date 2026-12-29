@@ -26,6 +26,7 @@
          matrix_and_level_errors/1,
          row_height_and_quiet_zone/1,
          row_indicators/1,
+         compact_rows/1,
          defaults_of_encode_1/1,
          invalid_option/1]).
 
@@ -44,6 +45,7 @@ all() -> [symbol_shape,
           matrix_and_level_errors,
           row_height_and_quiet_zone,
           row_indicators,
+          compact_rows,
           defaults_of_encode_1,
           invalid_option].
 
@@ -350,7 +352,9 @@ row_height_and_quiet_zone(_Config) ->
     ?assertError({invalid_option, row_height, 2},
                  pdf417:encode(<<"Hello">>, #{row_height => 2})),
     ?assertError({invalid_option, quiet_zone, 1},
-                 pdf417:encode(<<"Hello">>, #{quiet_zone => 1})).
+                 pdf417:encode(<<"Hello">>, #{quiet_zone => 1})),
+    ?assertError({invalid_option, compact, yes},
+                 pdf417:encode(<<"Hello">>, #{compact => yes})).
 
 %% The optional fields of the control block, H.1.  Every field opens with 923
 %% and the designator of its own, and carries its data in the compaction the
@@ -416,8 +420,45 @@ row_indicators(_Config) ->
 
 indicators(Cluster, RowNumber, Columns, Rows, Level) ->
     [Left | Rest] = pdf417:add_row_indicators(Cluster, RowNumber, [0],
-                                                  Columns, Rows, Level),
+                                                  Columns, Rows, Level, false),
     {Left, lists:last(Rest)}.
+
+%% Annex G: a compact symbol leaves the right indicator out of every row and
+%% cuts the stop sign to the bar of one module that opens it.  The left
+%% indicator stays, so the row still names the matrix and the level, and the
+%% row of a compact symbol is the row of an ordinary one with 34 modules
+%% taken off its right hand — the 17 of the indicator and the 17 left of the
+%% stop sign.
+compact_rows(_Config) ->
+    Text = <<"Hello, compact PDF417!">>,
+    Plain = hd(pdf417:encode(Text)),
+    Compact = hd(pdf417:encode(Text, #{compact => true})),
+    #{info := #{rows := Rows, columns := Columns} = PlainInfo} = Plain,
+    #{info := CompactInfo} = Compact,
+    ?assertEqual(maps:get(rows, PlainInfo), maps:get(rows, CompactInfo)),
+    ?assertEqual(maps:get(columns, PlainInfo), maps:get(columns, CompactInfo)),
+    ?assertEqual(maps:get(ecc_level, PlainInfo), maps:get(ecc_level, CompactInfo)),
+    ?assertEqual(false, maps:get(compact, PlainInfo)),
+    ?assertEqual(true, maps:get(compact, CompactInfo)),
+    ?assertEqual(34, maps:get(width, Plain) - maps:get(width, Compact)),
+    ?assertEqual(maps:get(height, Plain), maps:get(height, Compact)),
+    % a row of a compact symbol ends with the single dark module of the stop
+    % sign, and the quiet zone behind it is the one that was asked for.
+    #{quiet_zone := Quiet} = CompactInfo,
+    #{width := Width, bitmap := Bitmap} = Compact,
+    RowHeight = maps:get(row_height, CompactInfo),
+    % the middle row of the symbol: the quiet zone above it, then half of a
+    % row of modules, then the start sign and the words of the row
+    Before = (Quiet + RowHeight div 2) * Width + Quiet + 17 + (Columns + 1) * 17,
+    <<_:Before, Stop:1/bitstring, Silence:Quiet/bitstring, _/bitstring>> = Bitmap,
+    ?assertEqual(<<1:1>>, Stop),
+    ?assertEqual(Quiet, bit_size(Silence)),
+    % and the row keeps its left indicator: the formulas of 5.11 give the
+    % same number as for an ordinary symbol, with nothing behind the data.
+    [Left | Data] = pdf417:add_row_indicators(0, 1, [0], Columns, Rows,
+                                              maps:get(ecc_level, CompactInfo), true),
+    ?assertEqual(30 * 0 + (Rows - 1) div 3, Left),
+    ?assertEqual([0], Data).
 
 %% The control block of a macro symbol, read off the example of H.4: the
 %% marker 928, the index of the segment in the digit mode (the first segment
