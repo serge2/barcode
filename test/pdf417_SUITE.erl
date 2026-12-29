@@ -245,7 +245,27 @@ structured_size_required(_Config) ->
     %% A matrix too small for the data of the set is said so.
     ?assertError({too_small_matrix, {3, 3}},
                  pdf417:encode([{byte, binary:copy(<<"x">>, 100)}],
-                                   #{structured => true, rows => 3, columns => 3})).
+                                   #{structured => true, rows => 3, columns => 3})),
+    %% A matrix whose room holds a codeword or two, but not the smallest
+    %% piece the message can be cut into — one character — is too small as
+    %% well.  It used to be asked to cut a character in two and never
+    %% finished doing it, so the answer has to come back as an error.
+    ?assertError({too_small_matrix, {4, 4}},
+                 pdf417:encode(<<"Compact PDF417 in a set.">>,
+                                  #{structured => true, rows => 4, columns => 4})),
+    %% Every matrix of the range answers, either with a set or with a reason;
+    %% none of them keeps the caller waiting forever.
+    lists:foreach(
+      fun(#{rows := _, columns := _} = Options) ->
+              try pdf417:encode(<<"Compact PDF417 in a set.">>,
+                                Options#{structured => true}) of
+                  Symbols when is_list(Symbols) -> ok
+              catch
+                  _Class:_Reason -> ok
+              end
+      end,
+      [#{rows => R, columns => C}
+       || R <- [3, 4, 5, 6], C <- [1, 2, 3, 4, 5]]).
 
 %% The level a single symbol is cut at and the matrix that holds it.  With a
 %% free matrix annex E.1 chooses the level from the data size; with both

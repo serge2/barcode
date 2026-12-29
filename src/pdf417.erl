@@ -1616,8 +1616,15 @@ macro_symbols(Segments, Options) ->
     Room = Rows * Columns - 1 - ecc_size(Level),
     FirstCapacity = Room - Bare - length(Fields),
     RestCapacity = Room - Bare,
-    true = FirstCapacity > 0 orelse error({too_small_matrix, {Rows, Columns}}),
-    Groups = pack_pieces(sized_pieces(Segments, FirstCapacity),
+    % The room of a symbol has to hold not only a piece of the message but
+    % the smallest piece the message can be cut into at all — one character
+    % of its own mode.  A matrix with less room than that is too small for
+    % this message however the cut is made, and saying so is the only honest
+    % answer: the cut below would ask for a piece smaller than one character
+    % and never finish cutting it.
+    true = FirstCapacity >= piece_floor(Segments)
+           orelse error({too_small_matrix, {Rows, Columns}}),
+    Groups = pack_pieces(sized_pieces(Segments, FirstCapacity, {Rows, Columns}),
                          FirstCapacity, RestCapacity),
     Count = length(Groups),
     if Count > ?MACRO_MAX_SEGMENTS ->
@@ -1648,17 +1655,48 @@ fields_of(_, _Fields) -> [].
 %% that carries it alone.  A segment that does not fit into one symbol is cut
 %% into pieces of its own data: every mode carries its data as characters or
 %% bytes, so a cut between two of them is a cut each symbol reads on its own.
--spec sized_pieces([segment()], pos_integer()) -> [{segment(), pos_integer()}].
-sized_pieces(Segments, Capacity) ->
-    lists:flatmap(fun(Segment) -> piece_of(Segment, Capacity) end, Segments).
+-spec sized_pieces([segment()], pos_integer(), {pos_integer(), pos_integer()}) ->
+        [{segment(), pos_integer()}].
+sized_pieces(Segments, Capacity, Matrix) ->
+    lists:flatmap(fun(Segment) -> piece_of(Segment, Capacity, Matrix) end, Segments).
 
-piece_of(Segment, Capacity) ->
+piece_of(Segment, Capacity, Matrix) ->
     Size = length(segments_to_codewords([Segment])),
     if Size =< Capacity ->
            [{Segment, Size}];
        true ->
-           sized_pieces(cut_segment(Segment, ceil(Size / Capacity)), Capacity)
+           Pieces = cut_segment(Segment, ceil(Size / Capacity)),
+           % A cut that leaves a piece with as much data as the segment it
+           % came from asks for something smaller than one character: the
+           % same piece would be cut again and again forever.  The floor
+           % above should have refused such a matrix already; this is the
+           % net under it.
+           case lists:any(fun(Piece) -> data_size(Piece) >= data_size(Segment) end,
+                          Pieces) of
+               true -> error({too_small_matrix, Matrix});
+               false -> sized_pieces(Pieces, Capacity, Matrix)
+           end
     end.
+
+%% The cost of the smallest piece the message can be cut into: one character
+%% of the mode its segment asks for, or one byte of the byte mode.  A segment
+%% left to the coder is counted in the cheapest mode it can be cut in — the
+%% text mode, where one character is one codeword — since the coder is free
+%% to choose it; only the byte mode with a named ECI costs more, as its
+%% header rides in the first piece.
+-spec piece_floor([segment()]) -> pos_integer().
+piece_floor(Segments) ->
+    lists:min([length(segments_to_codewords([first_of(Segment)]))
+               || Segment <- Segments]).
+
+first_of({Mode, Data}) -> {Mode, binary:part(Data, 0, 1)};
+first_of({byte, Eci, Data}) -> {byte, Eci, binary:part(Data, 0, 1)};
+first_of(Data) when is_binary(Data) -> {text, binary:part(Data, 0, 1)}.
+
+%% How much data a segment or a piece of one carries.
+data_size({_, Data}) -> byte_size(Data);
+data_size({byte, _Eci, Data}) -> byte_size(Data);
+data_size(Data) when is_binary(Data) -> byte_size(Data).
 
 cut_segment({Mode, Data}, Parts) ->
     [{Mode, Piece} || Piece <- cut_data(Data, Parts)];
