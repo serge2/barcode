@@ -22,6 +22,7 @@
          macro_block/1,
          macro_optional_fields/1,
          structured_size_required/1,
+         structured_piece_order/1,
          ecc_level_of_the_symbol/1,
          matrix_and_level_errors/1,
          row_height_and_quiet_zone/1,
@@ -41,6 +42,7 @@ all() -> [symbol_shape,
           macro_block,
           macro_optional_fields,
           structured_size_required,
+          structured_piece_order,
           ecc_level_of_the_symbol,
           matrix_and_level_errors,
           row_height_and_quiet_zone,
@@ -210,6 +212,15 @@ structured_set(_Config) ->
     %% A message that fits into one symbol still comes back as a set of one.
     ?assertEqual(1, length(pdf417:encode([<<"Hello">>],
                                              #{structured => true, rows => 6, columns => 4}))),
+    %% A message with nothing to carry opens one symbol of the set as well,
+    %% just as it does outside a set; the cut has nothing to cut.
+    lists:foreach(
+      fun(Message) ->
+              ?assertEqual(1, length(pdf417:encode(Message,
+                                                      #{structured => true,
+                                                        rows => 10, columns => 5})))
+      end,
+      [<<>>, [<<>>], [{text, <<>>}], [{digit, <<>>}]]),
     %% A level the caller named is kept, and the same message at a weaker
     %% level takes fewer symbols.  For this 10×10 matrix the strongest level
     %% that fits is 5, so the automatic and explicit level-5 sets coincide.
@@ -226,6 +237,25 @@ structured_set(_Config) ->
 
 %% A set is not built without the matrix it is cut to: both numbers are
 %% asked for, and a number outside the ranges of 4.5 d) is refused.
+%% The pieces of the message keep their order inside the symbol that carries
+%% them: the cut splits the message, it does not shuffle it.
+structured_piece_order(_Config) ->
+    Pieces = [{{text, <<"HELLO">>}, 5}, {{digit, <<"12345">>}, 3},
+              {{byte, <<"tail">>}, 4}],
+    ?assertEqual([[{text, <<"HELLO">>}, {digit, <<"12345">>}, {byte, <<"tail">>}]],
+                 pdf417:pack_pieces(Pieces, 12, 12, {10, 5})),
+    %% Several symbols: the first one has the narrower room of a set, and the
+    %% pieces of every symbol keep their order.
+    ?assertEqual([[{text, <<"HELLO">>}, {digit, <<"12345">>}], [{byte, <<"tail">>}]],
+                 pdf417:pack_pieces(Pieces, 8, 8, {10, 5})),
+    ?assertEqual([[{text, <<"HELLO">>}], [{digit, <<"12345">>}], [{byte, <<"tail">>}]],
+                 pdf417:pack_pieces(Pieces, 5, 5, {10, 5})),
+    %% A piece wider than a whole symbol is refused: the grouping would
+    %% otherwise take an empty symbol and start over on the same pieces.
+    ?assertError({too_small_matrix, {10, 5}},
+                 pdf417:pack_pieces([{{text, <<"HELLO">>}, 6}], 5, 5, {10, 5})).
+
+
 structured_size_required(_Config) ->
     lists:foreach(
       fun(Options) ->

@@ -83,7 +83,11 @@
          macro_block/4,
          %% The row indicators are exported only for the test suite, which
          %% checks them against the formulas of 5.11.3.
-         add_row_indicators/7
+         add_row_indicators/7,
+         %% The grouping of the pieces into the symbols of a set is exported
+         %% only for the test suite, which checks that the message keeps its
+         %% order across the cut.
+         pack_pieces/4
         ]).
 
 -export_type([symbol/0]).
@@ -1624,8 +1628,14 @@ macro_symbols(Segments, Options) ->
     % and never finish cutting it.
     true = FirstCapacity >= piece_floor(Segments)
            orelse error({too_small_matrix, {Rows, Columns}}),
-    Groups = pack_pieces(sized_pieces(Segments, FirstCapacity, {Rows, Columns}),
-                         FirstCapacity, RestCapacity),
+    % A message with nothing to carry still opens one symbol of the set, just
+    % as a single symbol does.
+    Groups = case pack_pieces(sized_pieces(Segments, FirstCapacity, {Rows, Columns}),
+                              FirstCapacity, RestCapacity, {Rows, Columns})
+             of
+                 [] -> [[]];
+                 Found -> Found
+             end,
     Count = length(Groups),
     if Count > ?MACRO_MAX_SEGMENTS ->
             % H.2.1: the index of a segment is five digits wide, and no set
@@ -1686,12 +1696,21 @@ piece_of(Segment, Capacity, Matrix) ->
 %% header rides in the first piece.
 -spec piece_floor([segment()]) -> pos_integer().
 piece_floor(Segments) ->
-    lists:min([length(segments_to_codewords([first_of(Segment)]))
-               || Segment <- Segments]).
+    case lists:min([length(segments_to_codewords([first_of(Segment)]))
+                    || Segment <- Segments])
+    of
+        % An empty segment has nothing to cut, so it asks for nothing; the
+        % room of a symbol is still measured against one codeword.
+        0 -> 1;
+        Cost -> Cost
+    end.
 
-first_of({Mode, Data}) -> {Mode, binary:part(Data, 0, 1)};
-first_of({byte, Eci, Data}) -> {byte, Eci, binary:part(Data, 0, 1)};
-first_of(Data) when is_binary(Data) -> {text, binary:part(Data, 0, 1)}.
+first_of({Mode, Data}) -> {Mode, first_byte(Data)};
+first_of({byte, Eci, Data}) -> {byte, Eci, first_byte(Data)};
+first_of(Data) when is_binary(Data) -> {text, first_byte(Data)}.
+
+first_byte(<<Byte, _/binary>>) -> <<Byte>>;
+first_byte(_) -> <<>>.
 
 %% How much data a segment or a piece of one carries.
 data_size({_, Data}) -> byte_size(Data);
@@ -1728,17 +1747,27 @@ take_pieces(Data, [Size | Rest], Acc) ->
 %% by what each of them costs on its own; the codewords of a whole symbol are
 %% never more than that, since the segments it shares a symbol with can only
 %% save it a latch of the mode they are already in.
--spec pack_pieces([{segment(), pos_integer()}], pos_integer(), pos_integer()) -> [[segment()]].
-pack_pieces(Sized, FirstCapacity, RestCapacity) ->
-    pack_pieces(Sized, FirstCapacity, RestCapacity, []).
+-spec pack_pieces([{segment(), pos_integer()}], pos_integer(), pos_integer(),
+                  {pos_integer(), pos_integer()}) -> [[segment()]].
+pack_pieces(Sized, FirstCapacity, RestCapacity, Matrix) ->
+    pack_pieces(Sized, FirstCapacity, RestCapacity, Matrix, []).
 
 %% The first symbol of the set carries the fields of H.1 and has the narrower
 %% room of the two; the rest are packed to the wider one.
-pack_pieces([], _Capacity, _Rest, Groups) ->
-    [lists:reverse(Current) || Current <- lists:reverse(Groups)];
-pack_pieces(Sized, Capacity, Rest, Groups) ->
+pack_pieces([], _Capacity, _Rest, _Matrix, Groups) ->
+    % take_pieces/4 hands the pieces of a symbol back in the order of the
+    % message already, so only the list of the symbols themselves — gathered
+    % from the last one up — has to be turned around.
+    lists:reverse(Groups);
+pack_pieces(Sized, Capacity, Rest, Matrix, Groups) ->
     {Taken, Left} = take_pieces(Sized, Capacity, 0, []),
-    pack_pieces(Left, Rest, Rest, [Taken | Groups]).
+    % A piece which does not fit an empty symbol cannot be placed by any
+    % further symbol either; saying so stops here rather than grouping the
+    % same pieces over and over.
+    case Taken of
+        [] -> error({too_small_matrix, Matrix});
+        _ -> pack_pieces(Left, Rest, Rest, Matrix, [Taken | Groups])
+    end.
 
 take_pieces([{Piece, Size} | More], Capacity, Used, Taken)
   when Used + Size =< Capacity ->
