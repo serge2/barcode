@@ -26,7 +26,7 @@ Barcode image generator for Erlang/OTP. Each symbology has an encoder module and
 Add the dependency to `rebar.config`:
 
 ```erlang
-{deps, [{barcode, {git, "https://github.com/serge2/barcode.git", {branch, "redesign-api"}}}]}.
+{deps, [{barcode, {git, "https://github.com/serge2/barcode.git", {tag, "v2.0.0"}}}]}.
 ```
 
 The usual call is three steps:
