@@ -59,7 +59,7 @@
 %% readers took the symbols of a fifth with a second attempt, and refused
 %% the ones of a quarter and more, squares, discs and tracks alike.
 -spec paint(symbol(), map()) -> {pos_integer(), pos_integer(), binary()}.
-paint(#{width := _Width, height := _Height, bitmap := _Bitmap, info := _Info} = Symbol,
+paint(#{width := _Width, height := _Height, bitmap := _Bitmap, info := _Info},
       Options) when not is_map(Options) ->
     error({invalid_options, Options});
 paint(#{width := _Width, height := _Height, bitmap := _Bitmap, info := _Info} = Symbol,

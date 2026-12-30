@@ -466,7 +466,7 @@ rebar3 dialyzer                     # type warnings
 ## Testing
 
 ```sh
-rebar3 ct                           # 219 Common Test cases across all modules
+rebar3 ct                           # 223 Common Test cases across all modules
 rebar3 cover                        # run the suites and report coverage (min 80%)
 rebar3 ct --suite=code128_SUITE     # one suite; add --suite=code128_decor_SUITE for another
 ```
