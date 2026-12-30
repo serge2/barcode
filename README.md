@@ -62,7 +62,7 @@ Encoder `qrcode`, decorator `qr_decor`. `info` contains `version`, `ecc_level`, 
 | `format` | `none`, `gs1`, `{aim, Indicator}` | `none` | `Indicator` is `0..99` or an ASCII letter code (`$A`); GS1/AIM input uses GS (`29`) between fields |
 | `eci` | `0..16777215` | `3` (ISO/IEC 8859-1) | Use `26` for UTF-8; bytes must already be in that encoding |
 
-Message input is either a binary (one `auto` segment) or a list of requests: `{numeric, Bin}`, `{alphanumeric, Bin}`, `{byte, Bin}`, `{byte, Eci, Bin}` (per-segment ECI), `{auto, Bin}` (coder chooses and switches modes). With `format => gs1` or `{aim, Ind}`, a binary is split on GS into fields; empty fields are refused. The coder writes the FNC1 format marker and folds separators into the data, but does not validate your GS1/AIM field table. With `structured => true` a single-symbol set still carries the structured-append header (20 bits). Kanji mode is not implemented; Micro QR has its own encoder, `micro_qr`.
+Message input is either a binary (one `auto` segment) or a list of requests: `{numeric, Bin}`, `{alphanumeric, Bin}`, `{byte, Bin}`, `{byte, Eci, Bin}` (per-segment ECI), `{auto, Bin}` (coder chooses and switches modes). With `format => gs1` or `{aim, Ind}`, a binary is split on GS into fields; empty fields are refused. The coder writes the FNC1 format marker and folds separators into the data, but does not validate your GS1/AIM field table. With `structured => true` a single-symbol set still carries the structured-append header (20 bits). Print **every** symbol of a set: each part names the total in its header, and a reader that has fewer parts than that keeps waiting for the rest. Kanji mode is not implemented; Micro QR has its own encoder, `micro_qr`.
 
 #### Decorator Options
 
@@ -97,7 +97,7 @@ ok
                   {alphanumeric, <<"ABC-123">>},
                   {byte, 26, <<"Привет"/utf8>>}], #{ecc_level => m}).
 
-%% Structured append (400 bytes -> 13 symbols of version 4)
+%% Structured append (400 bytes -> 6 symbols of version 4 at level h)
 7> Symbols = qrcode:encode(LongText, #{structured => true, version => 4}).
 
 %% Leave a centered logo area (modules, not pixels)
@@ -126,7 +126,7 @@ Real message/ECC cases (module bitmaps, upscaled for visibility):
 |---|---|---|
 | ![L](docs/preview_qr_level_l.png) | ![H](docs/preview_qr_level_h.png) | ![GS1](docs/preview_qr_gs1.png) |
 
-| structured append, part 1/3 | part 2/3 | part 3/3 |
+| structured append, part 1/3 of a 200-byte message | part 2/3 | part 3/3 |
 |---|---|---|
 | ![set1](docs/preview_qr_set_1.png) | ![set2](docs/preview_qr_set_2.png) | ![set3](docs/preview_qr_set_3.png) |
 
