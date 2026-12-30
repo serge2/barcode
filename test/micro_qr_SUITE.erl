@@ -23,6 +23,8 @@
          the_format_information_names_the_symbol/1,
          the_text_reads_back/1,
          the_square_block_holds_four_modules/1,
+         the_four_bit_word_of_a_pad_is_light/1,
+         the_room_left_of_a_full_symbol_takes_a_pad_word/1,
          too_much_data/1,
          an_unusable_level/1,
          invalid_option/1,
@@ -40,6 +42,8 @@ all() -> [the_symbol_is_a_map,
           the_format_information_names_the_symbol,
           the_text_reads_back,
           the_square_block_holds_four_modules,
+          the_four_bit_word_of_a_pad_is_light,
+          the_room_left_of_a_full_symbol_takes_a_pad_word,
           too_much_data,
           an_unusable_level,
           invalid_option,
@@ -202,7 +206,10 @@ the_text_reads_back(_Config) ->
           {<<"1">>, #{version => m4, ecc_level => q}},
           {<<"01234567">>, #{version => m4, ecc_level => l}},
           {<<"HELLO WORLD">>, #{ecc_level => l}},
-          {<<"Micro QR">>, #{ecc_level => l}}]).
+          {<<"Micro QR">>, #{ecc_level => l}},
+          {<<"Micro QR">>, #{version => m4, ecc_level => q}},
+          {<<"Micro QR!">>, #{version => m4, ecc_level => q}},
+          {<<"abcdefghi">>, #{version => m4, ecc_level => q}}]).
 
 the_square_block_holds_four_modules(_Config) ->
     %% Three of the eight symbols place one codeword in a square of 2 x 2
@@ -221,6 +228,38 @@ the_square_block_holds_four_modules(_Config) ->
     lists:foreach(fun(Text) ->
         ?assertEqual(Text, read(micro_qr:encode(Text)))
     end, [<<"12345">>, <<"01234567">>, <<"123456789012">>]).
+
+%% Where the padding reaches the four-bit word of the square block, that word
+%% reads as zeros rather than as the half of a pad codeword (7.4.10).
+the_four_bit_word_of_a_pad_is_light(_Config) ->
+    lists:foreach(fun({Text, Version, Level, Square}) ->
+        Symbol = micro_qr:encode(Text, #{version => Version, ecc_level => Level}),
+        #{info := #{modules := Modules}} = Symbol,
+        {_, Rows} = Grid = grid(Symbol),
+        Data = (lists:foldl(fun(Bit, Acc) -> Acc * 2 + Bit end, 0, format_bits(Grid)))
+               bxor 2#100010001000101,
+        Mask = (Data bsr 10) band 3,
+        Words = codewords(Rows, Modules, Mask, Version, Level),
+        ?assertEqual(0, lists:nth(Square, Words))
+    end, [{<<"HELLO WORLD">>, m3, l, 11}, {<<"12">>, m1, none, 3}]).
+
+
+%% Where the terminator does not fit and the room left is a whole codeword,
+%% 7.4.10 asks for the pad pattern rather than for zeros: the message does not
+%% fill the capacity of the version, so a codeword of 11101100 closes it.  Some
+%% readers expect zeros here and refuse such a symbol; the standard does not.
+the_room_left_of_a_full_symbol_takes_a_pad_word(_Config) ->
+    lists:foreach(fun({Text, Version, Level, Word}) ->
+        Symbol = micro_qr:encode(Text, #{version => Version, ecc_level => Level}),
+        #{info := #{modules := Modules}} = Symbol,
+        {_, Rows} = Grid = grid(Symbol),
+        Data = (lists:foldl(fun(Bit, Acc) -> Acc * 2 + Bit end, 0, format_bits(Grid)))
+               bxor 2#100010001000101,
+        Mask = (Data bsr 10) band 3,
+        Words = codewords(Rows, Modules, Mask, Version, Level),
+        ?assertEqual(16#EC, lists:nth(Word, Words))
+    end, [{<<"Micro QR">>, m4, q, 10}]).
+
 
 %%% ===================================================================
 %%% The errors
@@ -300,7 +339,7 @@ read(Symbol) ->
     Number = Data bsr 12,
     Mask = (Data bsr 10) band 3,
     {Version, Level} = level_of(Number),
-    Words = codewords(Rows, Modules, Mask, Version),
+    Words = codewords(Rows, Modules, Mask, Version, Level),
     Bits = << <<(Word):8>> || Word <- Words >>,
     decode_stream(Version, Level, Bits).
 
@@ -316,12 +355,12 @@ level_of(7) -> {m4, q}.
 %% The codewords of the symbol in the order they stand: the columns two
 %% modules wide, from the lower right corner, with the functional patterns
 %% left out and the mask taken off.
-codewords(Rows, Modules, Mask, Version) ->
+codewords(Rows, Modules, Mask, Version, Level) ->
     Positions = [{X, Y} || {X, Y} <- zigzag(Modules),
                            not function_module(X, Y, Modules)],
     Bits = [element(X + 1, lists:nth(Y + 1, Rows)) bxor mask_bit(Mask, Y, X)
             || {X, Y} <- Positions],
-    words(Bits, square_block(Version), 1, [], 0).
+    words(Bits, square_block(Version, Level), 1, [], 0).
 
 words([], _Square, _Number, Acc, _Some) ->
     lists:reverse(Acc);
@@ -340,9 +379,10 @@ words(Bits, Square, Number, Acc, Some) ->
         0 -> lists:reverse(Acc)
     end.
 
-square_block(m1) -> 3;
-square_block(m3) -> 11;
-square_block(_) -> undefined.
+square_block(m1, none) -> 3;
+square_block(m3, l) -> 11;
+square_block(m3, m) -> 9;
+square_block(_, _) -> undefined.
 
 function_module(X, Y, _Modules) ->
     (X =< 7 andalso Y =< 7) orelse Y =:= 0 orelse X =:= 0 orelse
@@ -363,7 +403,7 @@ pair(Modules, X, true) ->
 pair(Modules, X, false) ->
     [{C, Y} || Y <- lists:seq(0, Modules - 1), C <- [X, X - 1]].
 
-mask_bit(0, I, J) -> bool2int((I + J) rem 2 =:= 0);
+mask_bit(0, I, _J) -> bool2int(I rem 2 =:= 0);
 mask_bit(1, I, J) -> bool2int(((I div 2) + (J div 3)) rem 2 =:= 0);
 mask_bit(2, I, J) -> bool2int(((I * J) rem 2 + (I * J) rem 3) rem 2 =:= 0);
 mask_bit(3, I, J) -> bool2int((((I + J) rem 2) + ((I * J) rem 3)) rem 2 =:= 0).

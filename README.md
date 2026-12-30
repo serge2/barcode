@@ -144,6 +144,8 @@ Encoder `micro_qr`, decorator `micro_qr_decor`. The small brother of a QR Code s
 
 The mode is picked from the text — the narrowest one that covers all of its characters — and one mode serves the whole symbol. Version M1 is numeric only, M2 adds alphanumeric, M3 and M4 add the byte mode; Kanji is not implemented.
 
+The stream follows 7.4.9 and 7.4.10 to the letter: the terminator is left out when the room left is shorter than it, and a room left of a whole codeword then takes the pad pattern `11101100`. Note that some readers — ZXing among them — stop reading data only when they see zeros, so they refuse a symbol where the terminator is missing and a pad word stands in its place (M4-Q with eight bytes of text is such a case). The symbol is the one the standard asks for; the readers are the ones that give.
+
 #### Decorator Options
 
 The decoration is the one of `qr_decor` (`scale`, `shape`, `gap`, `eye`, `antialias`, `background`, `foreground`); the painter finds the eyes at the corners of the symbol, so the single finder pattern of a Micro QR symbol is the only one it decorates.

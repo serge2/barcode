@@ -113,9 +113,11 @@
 %% so four bits of the stream are enough to fill it.
 -define(SQUARE_BLOCKS, #{{m1, none} => 3, {m3, l} => 11, {m3, m} => 9}).
 
-%% The mask patterns of the symbology, table 10: four of the eight patterns
-%% of a QR Code symbol, numbered 0 to 3 here.
--define(MASKS, [fun (I, J) -> (I + J) rem 2 =:= 0 end,
+%% The mask patterns of the symbology, table 10 and figure 22, numbered 0 to
+%% 3 here.  The first one is the parity of the row alone — the pattern of
+%% horizontal stripes — not the checkerboard of the QR Code mask 000; the
+%% three others are the patterns of a QR Code symbol with the same numbers.
+-define(MASKS, [fun (I, _J) -> I rem 2 =:= 0 end,
                 fun (I, J) -> ((I div 2) + (J div 3)) rem 2 =:= 0 end,
                 fun (I, J) -> ((I * J) rem 2 + (I * J) rem 3) rem 2 =:= 0 end,
                 fun (I, J) -> (((I + J) rem 2) + ((I * J) rem 3)) rem 2 =:= 0 end]).
@@ -161,7 +163,7 @@ encoded(Text, O) ->
         {choose(Mode, Text, maps:get(version, O), maps:get(ecc_level, O)),
          maps:get(quiet_zone, O)},
     Codewords = codewords(Mode, Text, Version, Level),
-    {Grid, Area} = placed(Codewords, Version, Modules),
+    {Grid, Area} = placed(Codewords, Version, Level, Modules),
     Mask = choose_mask(Grid, Area, Modules),
     Painted = paint_format(apply_mask(Grid, Area, Mask, Modules),
                            Number, Mask, Modules),
@@ -257,9 +259,19 @@ level_ok(_Asked, _Level) ->
 fits(Mode, Text, Version, Level) ->
     bit_length(Mode, Text, Version) =< data_bits(Version, Level).
 
+%% How many bits of the stream the version and level carry.  M1 and M3 give
+%% one of their codewords to a square block of four modules rather than to
+%% the usual two columns of them, so that word carries four bits and not
+%% eight (table 1, note a; 7.7.3).
 data_bits(Version, Level) ->
     {_Total, Data} = maps:get({Version, Level}, ?ECC),
-    Data * 8.
+    Data * 8 - square_bits(Version, Level).
+
+square_bits(Version, Level) ->
+    case square_block(Version, Level) of
+        undefined -> 0;
+        _ -> 4
+    end.
 
 %% The stream the text needs: the indicator of the mode, which M1 does not
 %% have, the count of the characters, and the characters themselves.
@@ -294,7 +306,12 @@ payload_bits(byte, Chars) ->
         binary().
 codewords(Mode, Text, Version, Level) ->
     {Total, DataNum} = maps:get({Version, Level}, ?ECC),
-    Padded = pad(stream(Mode, Text, Version), Version, DataNum * 8),
+    Room = data_bits(Version, Level),
+    % The word of the square block carries its four bits at the top of the
+    % byte and nothing below them: the stream fills the room it has, and the
+    % four bits the block cannot hold stay light (table 1, note a).
+    Padded = <<(pad(stream(Mode, Text, Version), Version, Room))/bitstring,
+               0:(square_bits(Version, Level))>>,
     Data = binary:part(Padded, 0, DataNum),
     <<Data/binary, (rs:parity(Data, Total - DataNum))/binary>>.
 
@@ -352,7 +369,7 @@ alphanumeric_value($:) -> 44.
 %% The terminator of the version, then the pad codewords up to the capacity.
 %% The terminator is left out when the room which is left is smaller than it,
 %% as 7.4.9 allows.
--spec pad(bitstring(), version(), non_neg_integer()) -> binary().
+-spec pad(bitstring(), version(), non_neg_integer()) -> bitstring().
 pad(Stream, Version, Capacity) ->
     Terminator = maps:get(Version, ?TERMINATOR_BITS),
     Filled = case Capacity - bit_size(Stream) >= Terminator of
@@ -361,15 +378,19 @@ pad(Stream, Version, Capacity) ->
              end,
     fill(Filled, Capacity, ?PAD_CODEWORDS).
 
-%% The stream is aligned to a byte boundary with zeros and then filled with
-%% the pad codewords up to the capacity of the version.
-fill(Stream, Capacity, Pads) when bit_size(Stream) < Capacity ->
-    [Pad | Rest] = Pads,
-    Align = (8 - bit_size(Stream) rem 8) rem 8,
-    fill(<<Stream/bitstring, 0:Align, Pad>>, Capacity, Rest ++ [Pad]);
-fill(Stream, Capacity, _Pads) ->
-    <<Bytes:(Capacity div 8)/binary-unit:8, _/bitstring>> = Stream,
-    Bytes.
+%% The stream is first brought to a byte boundary with zeros, and whole pad
+%% codewords join it only while one fits whole.  What is left below that is
+%% zeros: where the room ends in the middle of a word, as it does for the
+%% four-bit final word of M1 and M3, the standard asks that word to read as
+%% zeros rather than as the cut half of a pad (7.4.10).
+fill(Stream, Capacity, Pads) ->
+    Align = min((8 - bit_size(Stream) rem 8) rem 8, Capacity - bit_size(Stream)),
+    add_pads(<<Stream/bitstring, 0:Align>>, Capacity, Pads).
+
+add_pads(Stream, Capacity, _Pads) when bit_size(Stream) + 8 > Capacity ->
+    <<Stream/bitstring, 0:(Capacity - bit_size(Stream))>>;
+add_pads(Stream, Capacity, [Pad | Rest]) ->
+    add_pads(<<Stream/bitstring, Pad>>, Capacity, Rest ++ [Pad]).
 
 %%% ===================================================================
 %%% The matrix
@@ -411,11 +432,11 @@ module_value(Row, X) ->
 
 %% The matrix with its functional patterns and the codewords placed among
 %% them, before any masking, and the positions the codewords fill.
--spec placed(binary(), version(), pos_integer()) ->
+-spec placed(binary(), version(), ecc_level(), pos_integer()) ->
         {matrix(), [{non_neg_integer(), non_neg_integer()}]}.
-placed(Codewords, Version, Modules) ->
+placed(Codewords, Version, Level, Modules) ->
     Grid = function_patterns(Modules),
-    Bits = codeword_bits(Codewords, Version),
+    Bits = codeword_bits(Codewords, Version, Level),
     Area = coding_area(Grid, Modules),
     {put_modules(Grid, [{X, Y, Bit} || {{X, Y}, Bit} <- lists:zip(Area, Bits)]),
      Area}.
@@ -487,8 +508,8 @@ put_modules({Modules, Rows}, Places) ->
 %% of M1 and M3 which stands in a square block gives only its four upper bits
 %% to the symbol, which is why those versions hold four modules less than the
 %% usual eight per codeword.
-codeword_bits(Codewords, Version) ->
-    Square = square_block(Version),
+codeword_bits(Codewords, Version, Level) ->
+    Square = square_block(Version, Level),
     Blocks = [case Index of
                   Square -> 4;
                   _ -> 8
@@ -500,9 +521,8 @@ codeword_bits(Codewords, Version) ->
 
 %% The number of the codeword which stands in the square block, by version
 %% and level (7.7.3).
-square_block(m1) -> maps:get({m1, none}, ?SQUARE_BLOCKS);
-square_block(m3) -> maps:get({m3, l}, ?SQUARE_BLOCKS);
-square_block(_) -> undefined.
+square_block(Version, Level) ->
+    maps:get({Version, Level}, ?SQUARE_BLOCKS, undefined).
 
 zigzag(Modules) ->
     lists:flatmap(fun({X, Direction}) -> column_pair(Modules, X, Direction) end,
