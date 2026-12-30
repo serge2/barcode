@@ -1,6 +1,6 @@
 {application, barcode, [
     {description, "Barcode images generator"},
-    {vsn, "1.0.0"},
+    {vsn, "2.0.0"},
     {registered, []},
     {applications, [
         kernel,
