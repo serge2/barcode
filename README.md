@@ -13,6 +13,7 @@ Barcode image generator for Erlang/OTP. Each symbology has an encoder module and
 | EAN-13 | `ean_13` | `ean_13_decor` | 12 digits; check digit added |
 | EAN-8 | `ean_8` | `ean_8_decor` | 7 digits; check digit added |
 | UPC-A | `upc_a` | `upc_a_decor` | 11 digits; check digit added |
+| UPC-E | `upc_e` | `upc_e_decor` | 12 digits (GTIN-12) with a valid check digit; compressed form |
 | EAN-2 / EAN-5 | `ean_2`, `ean_5` | `ean_2_decor`, `ean_5_decor` | 2 / 5 digits; add-on for EAN/UPC |
 | Standard 2 of 5 | `std_2_of_5` | `std_2_of_5_decor` | digits, any length ≥ 1 |
 | Standard 2 of 5 + check digit | `std_2_of_5_crc` | `std_2_of_5_crc_decor` | digits; check digit added |
@@ -294,19 +295,20 @@ ok
 
 #### Encoder Options
 
-None: `ean_13`, `ean_8`, `upc_a`, `ean_2`, `ean_5` take `encode/1` only. Each takes a binary of digits and returns a symbol with `height => 2` and `info => #{text => FullDigits}` for the main codes (two rows: body + guard columns), or `height => 1` and `info => #{text => Digits}` for the add-ons. Invalid length or a non-digit raises `incorrect_text`.
+None: `ean_13`, `ean_8`, `upc_a`, `upc_e`, `ean_2`, `ean_5` take `encode/1` only. Each takes a binary of digits and returns a symbol with `height => 2` and `info => #{text => FullDigits}` for the main codes (two rows: body + guard columns), or `height => 1` and `info => #{text => Digits}` for the add-ons. Invalid length or a non-digit raises `incorrect_text`.
 
 | Code | Input | Check digit |
 |---|---|---|
 | `ean_13` | 12 digits | Appended (13 digits in `text`) |
 | `ean_8` | 7 digits | Appended (8 digits in `text`) |
 | `upc_a` | 11 digits | Appended (12 digits in `text`) |
+| `upc_e` | 12 digits, checked | Already in the input; `info` also carries `number` and `rule` |
 | `ean_2` | 2 digits | No check digit |
 | `ean_5` | 5 digits | No check digit |
 
 #### Decorator Options
 
-`ean_13_decor`, `ean_8_decor`, `upc_a_decor`, `ean_2_decor`, `ean_5_decor` share `ean_decor`. The add-on decorators place their digits above the bars; the others place them below.
+`ean_13_decor`, `ean_8_decor`, `upc_a_decor`, `upc_e_decor`, `ean_2_decor`, `ean_5_decor` share `ean_decor`. The add-on decorators place their digits above the bars; the others place them below.
 
 | Option | Values | Default |
 |---|---|---|
@@ -330,14 +332,24 @@ HRI digits are drawn in OCR-B and auto-sized to the available width; the gap bet
 3> png:save_rgb("ean13.png", W, H, RGB).
 ok
 
+%% UPC-E takes the full 12-digit number, validates it and compresses it
+6> upc_e:encode(<<"012345000058">>).
+#{width => 69,height => 2,bitmap => <<0,86,...>>,
+  info => #{number => <<"012345000058">>,rule => rule_a,
+            text => <<"01234558">>}}
+
+%% A number the compression rules of 4.2.3.4.2 do not reach has no UPC-E
+%% symbol: upc_e:encode(<<"012345678905">>) raises not_compressible.
+7> upc_e_decor:paint(upc_e:encode(<<"012345000058">>), #{scale => 6}).
+
 %% Add-ons (EAN-2 / EAN-5) share the same decorator options
 4> ean_2_decor:paint(ean_2:encode(<<"34">>), #{scale => 6}).
 5> ean_5_decor:paint(ean_5:encode(<<"52495">>), #{scale => 6}).
 ```
 
-| EAN-13 | EAN-8 | UPC-A |
-|---|---|---|
-| ![EAN-13](docs/ean_decor_default.png) | ![EAN-8](docs/ean_8_decor_default.png) | ![UPC-A](docs/upc_a_decor_default.png) |
+| EAN-13 | EAN-8 | UPC-A | UPC-E |
+|---|---|---|---|
+| ![EAN-13](docs/ean_decor_default.png) | ![EAN-8](docs/ean_8_decor_default.png) | ![UPC-A](docs/upc_a_decor_default.png) | ![UPC-E](docs/upc_e_decor_default.png) |
 
 | EAN-13, custom colors | EAN-2 add-on | EAN-5 add-on |
 |---|---|---|
@@ -466,7 +478,7 @@ rebar3 dialyzer                     # type warnings
 ## Testing
 
 ```sh
-rebar3 ct                           # 225 Common Test cases across all modules
+rebar3 ct                           # 237 Common Test cases across all modules
 rebar3 cover                        # run the suites and report coverage (min 80%)
 rebar3 ct --suite=code128_SUITE     # one suite; add --suite=code128_decor_SUITE for another
 ```
