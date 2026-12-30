@@ -88,7 +88,8 @@
                    right => pos_integer(),
                    right_out => non_neg_integer(),
                    left_out_offset => non_neg_integer(),
-                   right_out_offset => non_neg_integer()}.
+                   right_out_offset => non_neg_integer(),
+                   center => guard | none}.
 
 %% The runs of dark modules of the guard row: the start, the center and the
 %% stop guards, each as the list of the module numbers it covers, and the runs
@@ -126,7 +127,7 @@ paint_symbol(Width, Bitmap, Text, O, Split) ->
     Background = maps:get(background, O),
     ImageWidth = Width * Scale,
     <<Body:Width/bitstring, Guards:Width/bitstring>> = Bitmap,
-    TextRows = hri_rows(Text, guard_runs(Guards), Scale, Split, O, ImageWidth),
+    TextRows = hri_rows(Text, guard_runs(Guards, Split), Scale, Split, O, ImageWidth),
     Gap = text_gap(Scale),
     ImageHeight = BarHeight + max(GuardHeight, Gap + length(TextRows)),
     Rows = [row(Y, Body, Guards, Scale, BarHeight, GuardHeight,
@@ -230,8 +231,8 @@ text_gap(Scale) ->
 %%% The guards of the second row
 %%% ===================================================================
 
--spec guard_runs(bitstring()) -> runs().
-guard_runs(Guards) ->
+-spec guard_runs(bitstring(), split()) -> runs().
+guard_runs(Guards, Split) ->
     case runs([B || <<B:1>> <= Guards], 0, [], []) of
         [] ->
             error({invalid_symbol, guards, Guards});
@@ -241,11 +242,20 @@ guard_runs(Guards) ->
             % UPC-A symbol marks the bars of its first and last digit too, so
             % the row carries more than the three guards: those runs are kept
             % apart, the digits of a half have to keep clear of them as well.
-            Center = center_run(Rest, bit_size(Guards) div 2),
+            % A symbology that names `center => none' in its split has no
+            % center guard at all — a UPC-E symbol has none — and the two
+            % halves of its text are divided by the middle of the bars.
             Stop = lists:last(Rest),
-            {Start, Center, Stop,
-             between(Rest, lists:last(Start), hd(Center)),
-             between(Rest, lists:last(Center), hd(Stop))}
+            case maps:get(center, Split, guard) of
+                none ->
+                    {Start, [], Stop,
+                     between(Rest, lists:last(Start), hd(Stop)), []};
+                guard ->
+                    Center = center_run(Rest, bit_size(Guards) div 2),
+                    {Start, Center, Stop,
+                     between(Rest, lists:last(Start), hd(Center)),
+                     between(Rest, lists:last(Center), hd(Stop))}
+            end
     end.
 
 %% The runs of the second row lying strictly between two modules.
@@ -465,8 +475,16 @@ split_digits(Digits, Split, Text) ->
 -spec spans(runs(), split(), pos_integer(), pos_integer()) -> map().
 spans({Start, Center, Stop, Left, Right}, Split, Scale, ImageWidth) ->
     StartFirst = hd(Start),
-    CenterFirst = hd(Center),
     StopFirst = hd(Stop),
+    % Without a center guard the halves are cut at the middle module of the
+    % symbol, which is where the guard of the other symbologies would stand.
+    {CenterFirst, CenterLast} = case Center of
+                                    [] ->
+                                        Middle = (lists:last(Start) + hd(Stop)) div 2,
+                                        {Middle, Middle};
+                                    _ ->
+                                        {hd(Center), lists:last(Center)}
+                                end,
     StopLast = lists:last(Stop),
     % The digits of a half keep clear of the columns that reach down into
     % their segment at both ends, so the edge digits do not touch a bar: the
@@ -479,7 +497,7 @@ spans({Start, Center, Stop, Left, Right}, Split, Scale, ImageWidth) ->
     #{left_out => {0, (StartFirst - LeftOut) * Scale},
       left => {(LeftEdge + 1) * Scale + Margin,
                CenterFirst * Scale - Margin},
-      right => {(lists:last(Center) + 1) * Scale + Margin,
+      right => {(CenterLast + 1) * Scale + Margin,
                 RightEdge * Scale - Margin},
       right_out => {(StopLast + 1 + RightOut) * Scale, ImageWidth}}.
 
