@@ -74,21 +74,24 @@
 
 -export([
          encode/1,
-         encode/2,
-         %% The stage of the segments is exported only for the test suite,
-         %% which checks the codewords against the tables of the standard.
+         encode/2
+        ]).
+
+%% The stages below are exported for the test suite only, which checks every
+%% one of them against the standard on its own: the codewords of a segment
+%% against the tables, the row indicators against the formulas of 5.11.3, the
+%% fields of a macro set against H.1, and the order of the pieces of a cut
+%% message.  They are not part of the API of the coder.
+-ifdef(TEST).
+-export([
          segments_to_codewords/1,
          macro_control_block/4,
          macro_fields/2,
          macro_block/4,
-         %% The row indicators are exported only for the test suite, which
-         %% checks them against the formulas of 5.11.3.
          add_row_indicators/7,
-         %% The grouping of the pieces into the symbols of a set is exported
-         %% only for the test suite, which checks that the message keeps its
-         %% order across the cut.
          pack_pieces/4
         ]).
+-endif.
 
 -export_type([symbol/0]).
 
@@ -1784,9 +1787,11 @@ take_pieces(Sized, _Capacity, _Used, Taken) ->
 %% H.3: the marker ends whatever compaction the data was in, and every field
 %% starts in the compaction table H.1 implies for it, so no latch codeword
 %% opens the digit mode here.
+-ifdef(TEST).
 -spec macro_control_block(0..99998, 1..99999, boolean(), [0..899]) -> [0..928].
 macro_control_block(Index, Count, Last, FileId) ->
     macro_block(Index, Last, FileId, segment_count_field(Count)).
+-endif.
 
 
 %% The same block with the optional fields the caller named standing between

@@ -20,9 +20,14 @@
 
 -export([
          encode/1,
-         encode/2,
-         %% The stages below are exported for the test suite only: every one
-         %% of them is checked against the standard on its own.
+         encode/2
+        ]).
+
+%% The stages below are exported for the test suite only, which checks every
+%% one of them against the standard on its own.  They are not part of the API
+%% of the coder and stay hidden in a normal build.
+-ifdef(TEST).
+-export([
          analyze_data/3,
          make_parts/2,
          parse_options/1,
@@ -31,6 +36,7 @@
          mask_and_overlay/6,
          rule3_runs/2
         ]).
+-endif.
 
 -export_type([symbol/0]).
 
