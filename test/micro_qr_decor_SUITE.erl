@@ -88,7 +88,10 @@ the_single_eye_is_decorated(_Config) ->
     %% corner (6.3.3.2), so the corner of the picture is the only place
     %% where a decorated eye may appear.
     ?assertEqual({0, 0, 0}, pixel_of(#{scale => Scale, antialias => false}, Scale, X, Y)),
-    ?assertEqual({255, 255, 255},
+    %% The corner of the finder keeps its color under a rounded eye too: the
+    %% ring of the finder is what a reader measures to find the symbol, and a
+    %% Micro QR symbol is found by its single finder alone.
+    ?assertEqual({0, 0, 0},
                  pixel_of(#{scale => Scale, antialias => false, eye => rounded},
                           Scale, X, Y)),
     ?assertEqual({0, 0, 0},

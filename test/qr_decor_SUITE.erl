@@ -153,6 +153,12 @@ the_eyes_are_found(_Config) ->
     {X, Y} = dark_module(symbol()),
     ?assertEqual({0, 0, 0},
                  pixel_of(#{scale => Scale, antialias => false}, Scale, X, Y)),
+    %% The corner module of the finder keeps its color: a reader weighs the
+    %% module by its middle, and the ring of the finder is what it measures
+    %% to find the symbol.  Only the corner of the pixel grid is rounded off.
+    ?assertEqual({0, 0, 0},
+                 pixel_center_of(#{scale => Scale, antialias => false,
+                                   eye => rounded}, Scale, X, Y)),
     ?assertEqual({255, 255, 255},
                  pixel_of(#{scale => Scale, antialias => false,
                             eye => rounded}, Scale, X, Y)),
@@ -368,6 +374,15 @@ paint(Options) ->
 pixel_of(Options, Scale, ModuleX, ModuleY) ->
     {RowSize, _Height, Samples} = paint(Options),
     pixel(Samples, RowSize, ModuleX * Scale, ModuleY * Scale).
+
+%% The color at the middle of a module: what a reader measures when it
+%% decides whether the module is dark.
+-spec pixel_center_of(map(), pos_integer(), non_neg_integer(), non_neg_integer()) ->
+        {0..255, 0..255, 0..255}.
+pixel_center_of(Options, Scale, ModuleX, ModuleY) ->
+    {RowSize, _Height, Samples} = paint(Options),
+    pixel(Samples, RowSize, ModuleX * Scale + Scale div 2,
+                    ModuleY * Scale + Scale div 2).
 
 -spec module_at(qr_decor:symbol(), non_neg_integer(), non_neg_integer()) ->
         0 | 1.

@@ -423,17 +423,19 @@ track_edge(1) -> 1.0 - track_radius().
 %% The ring of the finder pattern is what the reader measures, so it keeps
 %% the whole box of seven by seven and is not thinned by the settings of a
 %% module.
-%% The rounding is the same for all three figures of an eye, less the
-%% module each of them stands in from the one that holds it: at 2.5 modules
-%% of the box of seven by seven the ring is rounded by two and a half, its
-%% inner edge by one and a half, and the pupil of three by three by half a
-%% module, which is what the decorative codes in the wild look like.
+%% The rounding of the two outer figures is held below a module and a half:
+%% the ring of the finder is what the reader measures to find the symbol, and
+%% its corner modules have to stay dark.  A rounding of two and a half modules
+%% — the deep one the decorative codes in the wild carry — cuts the corner of
+%% the box down to a sixth of its area, and a Micro QR symbol, which is found
+%% by its single finder, then goes undetected.  At 1.2 of a module the corner
+%% keeps three quarters of its area, the ring still reads as a rounded one,
+%% and the reader finds the symbol of either symbology.
 -spec eye_shape(atom(), float(), float()) -> 0 | 1.
 eye_shape(Shape, U, V) ->
-    Radius = 2.5,
-    Outer = figure(Shape, U, V, 0.0, 0.0, 7.0, 7.0, Radius),
-    Inner = figure(Shape, U, V, 1.0, 1.0, 6.0, 6.0, Radius - 1.0),
-    Pupil = figure(Shape, U, V, 2.0, 2.0, 5.0, 5.0, Radius - 2.0),
+    Outer = figure(Shape, U, V, 0.0, 0.0, 7.0, 7.0, 1.2),
+    Inner = figure(Shape, U, V, 1.0, 1.0, 6.0, 6.0, 0.2),
+    Pupil = figure(Shape, U, V, 2.0, 2.0, 5.0, 5.0, 0.5),
     b2i((Outer andalso not Inner) orelse Pupil).
 
 -spec figure(atom(), float(), float(), float(), float(), float(), float(), float()) -> boolean().
